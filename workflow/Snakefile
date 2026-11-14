@@ -34,11 +34,13 @@ include: "0-preprocess/econ_model_setup.smk"
 include: "0-preprocess/econ_modelling.smk"
 include: "0-preprocess/catalogue-open-data.smk"
 include: "0-preprocess/transport.smk"
+include: "0-preprocess/transport_land.smk"
 include: "0-preprocess/energy.smk"
 include: "0-preprocess/water.smk"
 include: "0-preprocess/building.smk"
 include: "1-damage/damage.smk"
 include: "2-losses/energy.smk"
+include: "2-losses/transport_land.smk"
 include: "5-visualise/asset.smk"
 include: "5-visualise/hazard.smk"
 
@@ -52,3 +54,5 @@ wildcard_constraints:
     sector = r"transport|energy|water|building",
     geom_type = r"node|edge|area",
     model_run=r"[a-z]{5}_mauritius_[^/]+",
+    zoning=r"h3-r\d+",
+    batch=r"batch-\d{4}",

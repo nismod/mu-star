@@ -32,6 +32,8 @@ dependencies:
   - pip:
       - -e .[dev]
       - nismod-snail @ git+https://github.com/nismod/snail@v0.6.0
+      # transport: nismod-tfm (transport_flow_model) also needed; TODO pin a working release
+      - h3>=4
       - osmium
       - matplotlib_map_utils
   - plotly>=6
