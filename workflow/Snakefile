@@ -35,6 +35,7 @@ include: "0-preprocess/econ_modelling.smk"
 include: "0-preprocess/catalogue-open-data.smk"
 include: "0-preprocess/transport.smk"
 include: "0-preprocess/transport_land.smk"
+include: "0-preprocess/transport_interisland.smk"
 include: "0-preprocess/energy.smk"
 include: "0-preprocess/water.smk"
 include: "0-preprocess/building.smk"
@@ -56,4 +57,5 @@ wildcard_constraints:
     geom_type = r"node|edge|area",
     model_run=r"[a-z]{5}_mauritius_[^/]+",
     zoning=r"h3-r\d+",
+    island=r"mauritius|rodrigues",
     batch=r"batch-\d{4}",
