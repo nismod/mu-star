@@ -26,6 +26,7 @@ import shlex
 from pathlib import Path
 
 from energy import osm as energy_osm
+from energy.demand import DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV
 from energy.nightlights import tile_name
 from energy.paths import INCOMING_ENERGY_RELATIVE, model_data
 from energy.provided import (
@@ -113,6 +114,10 @@ POPULATION_URL = ENERGY["population"]["url"]
 POPULATION_RASTER = f"{INCOMING_DIR}/Population/{POPULATION_URL.rsplit('/', 1)[-1]}"
 DEMAND = ENERGY.get("demand", {})
 DEMAND_DIR = f"{PROCESSED_DIR}/demand"
+# Lines above this voltage are run meshed, lines at or below it radially; the demand step and the criticality
+# rule (workflow/2-losses/energy.smk) both split the network here.
+CRITICALITY = ENERGY.get("criticality", {})
+MAX_RADIAL_LINE_VOLTAGE_KV = CRITICALITY.get("max_radial_line_voltage_kv", DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV)
 
 # --- Networks -----------------------------------------------------------------
 BASE_NETWORK = ENERGY.get("base_network", {})
@@ -442,7 +447,8 @@ rule fetch_energy_population:
 rule build_energy_demand:
     """
     Estimate the demand share of each substation and node of a network, the
-    area each substation supplies, and the peak and average demand.
+    area each substation supplies along the distribution lines, and the peak
+    and average demand.
 
     Test with:
     snakemake -c1 data/processed/energy/<model_data>/demand/inferred-provided-mauritius-rodrigues/service_weights_nodes.csv
@@ -451,6 +457,7 @@ rule build_energy_demand:
         network=r"[^/]+",
     input:
         nodes=f"{NETWORKS_DIR}/{{network}}/geoparquet/{{network}}-nodes.geoparquet",
+        edges=f"{NETWORKS_DIR}/{{network}}/geoparquet/{{network}}-edges.geoparquet",
         aoi=f"{{data}}/{OSM_AOI}",
         population=POPULATION_RASTER,
         nightlights=NIGHTLIGHT_COMPOSITE,
@@ -466,17 +473,20 @@ rule build_energy_demand:
         output_dir=f"{DEMAND_DIR}/{{network}}",
         weight_nightlights=DEMAND.get("weight_nightlights", 0.6),
         weight_population=DEMAND.get("weight_population", 0.4),
+        max_radial_line_voltage_kv=MAX_RADIAL_LINE_VOLTAGE_KV,
     shell:
         """
         python {input.script:q} \
             --nodes {input.nodes:q} \
+            --edges {input.edges:q} \
             --aoi {input.aoi:q} \
             --population {input.population:q} \
             --nightlights {input.nightlights:q} \
             --demand-levels {input.demand_levels:q} \
             --output-dir {params.output_dir:q} \
             --weight-nightlights {params.weight_nightlights} \
-            --weight-population {params.weight_population}
+            --weight-population {params.weight_population} \
+            --max-radial-line-voltage-kv {params.max_radial_line_voltage_kv}
         """
 
 

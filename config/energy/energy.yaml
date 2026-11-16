@@ -78,12 +78,13 @@ energy:
     # Lines above this voltage are in meshed operation and make up the network
     # of the power flow, with the transformers between them; lines at or below
     # it are distribution lines in radial operation (each fed from one
-    # substation), and are left out of the power flow. Keep it between the
-    # voltage of the distribution lines (11 kV in the estimated network) and
-    # that of the transmission lines (66 kV). Below the distribution lines, it
-    # would move them into the power flow, in meshed operation with every line
-    # in service; for the lines of the estimated distribution network, the
-    # rule stops with an error.
+    # substation), and are left out of the power flow. The demand step also
+    # uses it, to find each substation's area along the distribution lines.
+    # Keep it between the voltage of the distribution lines (11 kV in the
+    # estimated network) and that of the transmission lines (66 kV). Below the
+    # distribution lines, it would move them into the power flow, in meshed
+    # operation with every line in service; for the lines of the estimated
+    # distribution network, the rule stops with an error.
     # IEC 60038:2009+AMD1:2021 (IEC standard voltages) lists three-phase
     # systems above 1 kV and up to 35 kV, such as 11, 22 and 33 kV, in
     # Table 3, apart from those above 35 kV (Table 4). PyPSA-Earth builds its
