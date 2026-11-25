@@ -72,7 +72,7 @@ energy:
 
   criticality:
     # Unmet demand when each component of a network fails
-    # (build_energy_criticality in workflow/2-losses/energy.smk): substations,
+    # (compute_energy_criticality in workflow/2-losses/energy.smk): substations,
     # transmission lines, transformers and plants by power flow, and
     # distribution lines by connectivity. The network that
     # build_energy_criticality analyses, with the region added:
