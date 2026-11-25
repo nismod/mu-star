@@ -1,22 +1,22 @@
 """Energy criticality: the unmet demand when one component of a network fails.
 
 compute_energy_criticality analyses the network named in its paths ({network}), with demand shares from
-workflow/0-preprocess/energy.smk and, if set, two tables in the incoming folder (line circuits, substation names; on
-Mauritius read from the CEB network map). It fails each substation, transmission line, transformer and plant and
-solves a linear power flow on the lines and transformers above max_radial_line_voltage_kv (src/energy/criticality.py),
-and fails each distribution line, at or below it, from the connectivity of the network (src/energy/connectivity.py).
-The target rule build_energy_criticality asks for the tables of the network set by criticality.network, in the data
-folder set by data_root, so `snakemake -c1 build_energy_criticality` runs it.
+workflow/0-preprocess/energy.smk and, if set, the line circuits table in the incoming folder (on Mauritius read from
+the CEB network map). It fails each substation, transmission line, transformer and plant and solves a linear power
+flow on the lines and transformers above max_radial_line_voltage_kv (src/energy/criticality.py), and fails each
+distribution line, at or below it, from the connectivity of the network (src/energy/connectivity.py). The target rule
+build_energy_criticality asks for the tables of the network set by criticality.network, in the data folder set by
+data_root, so `snakemake -c1 build_energy_criticality` runs it.
 
 Settings are under criticality in config/energy/energy.yaml; the method is in docs/src/infrastructure-energy.md.
 """
 
 from energy.paths import results_name
 
-# Optional tables, as paths in the incoming folder.
-CRITICALITY_TABLES = {
-    name: f"{INCOMING_DIR}/{CRITICALITY[name]}" for name in ("line_circuits", "substation_names") if CRITICALITY.get(name)
-}
+# Optional table, as a path in the incoming folder.
+CRITICALITY_TABLES = (
+    {"line_circuits": f"{INCOMING_DIR}/{CRITICALITY['line_circuits']}"} if CRITICALITY.get("line_circuits") else {}
+)
 # The network of the usual run: the name set by criticality.network, with the region added.
 CRITICALITY_NETWORK = f"{CRITICALITY.get('network', 'inferred-provided')}-{REGION_SLUG}"
 # Results of the model-data pack: 20261012-model-data gives 20261012-results.
