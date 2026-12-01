@@ -1,6 +1,6 @@
-"""
-Transform incoming input data into analysis ready data.
-"""
+"""Prepare flood return-period maps for the direct damage workflow."""
+
+from damages.jba import discover_rasters
 
 
 rule download_SWIO_RAFI_flooding:
@@ -80,4 +80,42 @@ rule collate_SWIO_RAFI_flooding:
 
         # record the grid using GeoZarr spatial: and proj: attributes
         ds = with_geozarr_attrs(da.to_dataset())
+        ds.attrs["source"] = "swio_rafi"
         ds.to_zarr(output.cube, consolidated=False)
+
+
+def jba_flood_rasters(wildcards):
+    # Share inventory validation with the CLI and track every depth TIFF.
+    return [
+        str(path)
+        for path in discover_rasters(
+            f"{wildcards.data}/incoming/Hazards/JBA Flood Hazard",
+            wildcards.subperil.removeprefix("subperil-"),
+        ).values()
+    ]
+
+
+rule prepare_jba_flooding:
+    """
+    Crop and collate JBA depth maps, retaining native pixels and climate levels.
+
+    Test with:
+    snakemake -c1 data/processed/hazard/rp/peril-flood/subperil-coastal/source-jba.zarr
+    """
+    input:
+        rasters = jba_flood_rasters,
+        script = "workflow/0-preprocess/flood_prepare_jba.py",
+    output:
+        cube = directory("{data}/processed/hazard/rp/peril-flood/{subperil}/source-jba.zarr"),
+    wildcard_constraints:
+        subperil = r"subperil-(fluvial|pluvial|coastal)",
+    params:
+        input_dir = "{data}/incoming/Hazards/JBA Flood Hazard",
+        subperil = lambda wildcards: wildcards.subperil.removeprefix("subperil-"),
+    shell:
+        """
+        python {input.script:q} \
+            --input-dir {params.input_dir:q} \
+            --subperil {params.subperil:q} \
+            --output {output.cube:q}
+        """
