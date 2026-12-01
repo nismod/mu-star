@@ -1,10 +1,14 @@
+import runpy
+
 import numpy as np
 import pandas as pd
+import pytest
 import xarray as xr
 
 from damages.calculate import stack_cases
 from damages.intensity import split_intensity
 from damages.output import build_datasets, empty_arrays, summary_table
+from damages.tests.conftest import REPO
 
 
 def test_split_intensity_nd():
@@ -63,4 +67,16 @@ def test_empty_summary_table():
 
     table = empty_summary_table()
     assert table.empty
-    assert {"layer", "peril", "subperil", "metric", "asset_type", "return_period"} <= set(table.columns)
+    assert {"layer", "peril", "subperil", "source", "metric", "asset_type", "return_period"} <= set(table.columns)
+
+
+def test_summary_path_labels_include_source():
+    labels = runpy.run_path(str(REPO / "workflow" / "1-damage" / "damage_summary.py"))["labels_from_path"]
+    assert labels("data/results/damage/layer-road/rp/peril-flood/subperil-pluvial/source-jba/damage.zarr") == {
+        "layer": "road",
+        "peril": "flood",
+        "subperil": "pluvial",
+        "source": "jba",
+    }
+    with pytest.raises(ValueError, match="source"):
+        labels("data/results/damage/layer-road/rp/peril-flood/subperil-pluvial/damage.zarr")

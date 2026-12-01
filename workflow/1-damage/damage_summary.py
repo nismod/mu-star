@@ -1,8 +1,8 @@
 """Summarise direct damage totals by asset type, across layers and hazards.
 
 Reads the ``asset_type`` group of each damage Zarr store and writes one long
-table, with layer, peril and subperil labels parsed from each input path
-(``.../{layer}/rp/{peril}/{subperil}/damage.zarr``).
+table, with layer, peril, subperil and source labels parsed from each input path
+(``.../{layer}/rp/{peril}/{subperil}/{source}/damage.zarr``).
 
 With no inputs, writes an empty table with a header only.
 
@@ -12,7 +12,7 @@ asset types cannot be added together to find quantiles of a layer total.
 Example:
 
     python workflow/1-damage/damage_summary.py \\
-        --damage example/results/damage/layer-road/rp/peril-flood/subperil-coastal/damage.zarr \\
+        --damage example/results/damage/layer-road/rp/peril-flood/subperil-coastal/source-aqueduct/damage.zarr \\
         --output summary.csv
 """
 
@@ -32,11 +32,21 @@ warnings.filterwarnings("ignore", message=r"Object at \.snakemake_timestamp is n
 
 def labels_from_path(path: str) -> dict[str, str]:
     parts = Path(path).parts
-    subperil, peril, layer = parts[-2], parts[-3], parts[-5]
+    if (
+        len(parts) < 6
+        or parts[-5] != "rp"
+        or not parts[-6].startswith("layer-")
+        or not parts[-4].startswith("peril-")
+        or not parts[-3].startswith("subperil-")
+        or not parts[-2].startswith("source-")
+    ):
+        raise ValueError(f"Expected .../layer-*/rp/peril-*/subperil-*/source-*/damage.zarr: {path}")
+    source, subperil, peril, layer = parts[-2], parts[-3], parts[-4], parts[-6]
     return {
         "layer": layer.removeprefix("layer-"),
         "peril": peril.removeprefix("peril-"),
         "subperil": subperil.removeprefix("subperil-"),
+        "source": source.removeprefix("source-"),
     }
 
 

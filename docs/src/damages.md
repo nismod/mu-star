@@ -102,19 +102,19 @@ several asset types and a mix of points, lines and polygons.
 ### Hazards
 
 The hazard table (`config["metadata"]["hazard"]`, by default
-`config/hazard.csv`) lists hazard data cubes, one row per peril and subperil:
+`config/hazard.csv`) lists hazard data cubes, one row per peril, subperil and source:
 
 | column        | description                                                       |
 | ------------- | ----------------------------------------------------------------- |
-| `peril`, `subperil` | used in output paths as `peril-{peril}/subperil-{subperil}` |
+| `peril`, `subperil`, `source` | used in output paths as `peril-{peril}/subperil-{subperil}/source-{source}` |
 | `path`        | Zarr store, relative to the data root                             |
 | `variable`    | name of the intensity variable in the store                       |
 | `hazard`      | key of the hazard on the `hazard` sheet of the damage workbook, which gives its intensity metric |
 | `description` | free text                                                         |
 
-`peril` and `subperil` may be any words (letters, digits and underscores),
-for example `flood`/`coastal` or `drought`/`meteorological`. Each
-(`peril`, `subperil`) pair must be unique, and `peril`, `subperil`, `path`,
+`peril`, `subperil` and `source` may be any words (letters, digits and underscores),
+for example `flood`/`pluvial`/`jba` or `flood`/`pluvial`/`swio_rafi`. Each
+(`peril`, `subperil`, `source`) combination must be unique, and these columns, `path`,
 `variable` and `hazard` must not be blank. Problems in either table are
 reported together, and snakemake stops with the list before running anything.
 
@@ -179,7 +179,7 @@ snakemake -c1 data/results/damage/damage-config-report.txt
 ## Outputs
 
 For each layer and hazard, under
-`results/damage/layer-{layer}/rp/peril-{peril}/subperil-{subperil}/`:
+`results/damage/layer-{layer}/rp/peril-{peril}/subperil-{subperil}/source-{source}/`:
 
 - `split.gpq`: split geometries (GeoParquet), stored once, with parent asset
   attributes, `split_id`, grid indices `index_i`/`index_j`, `geom_kind`
@@ -219,13 +219,13 @@ Read the outputs with xarray, for example:
 ```python
 import xarray as xr
 
-damage = "data/results/damage/layer-road/rp/peril-flood/subperil-coastal/damage.zarr"
+damage = "data/results/damage/layer-road/rp/peril-flood/subperil-coastal/source-jba/damage.zarr"
 assets = xr.open_zarr(damage, group="asset", consolidated=False)
-assets.ead.sel(quantile=0.5, rcp="rcp8p5", epoch=2050)
+assets.ead.sel(quantile=0.5, slr=0)
 ```
 
 Across all layers and hazards, `results/damage/summary.csv` is a long table of
-the `asset_type` totals.
+the `asset_type` totals, with a `source` column identifying each hazard source.
 
 ## Running
 
@@ -235,7 +235,7 @@ snakemake -c1 damage_report
 # Check the damage configuration workbook
 snakemake -c1 data/results/damage/damage-config-report.txt
 # Damage to one layer from one hazard
-snakemake -c1 data/results/damage/layer-road/rp/peril-flood/subperil-pluvial/damage.zarr
+snakemake -c1 data/results/damage/layer-road/rp/peril-flood/subperil-pluvial/source-jba/damage.zarr
 # All layers and hazards, and the summary
 snakemake -c4 data/results/damage/summary.csv
 ```

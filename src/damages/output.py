@@ -104,7 +104,7 @@ def build_datasets(
 def summary_table(totals: xr.Dataset, **labels) -> pd.DataFrame:
     """Long-form table of asset-type totals from an ``asset_type`` group.
 
-    Columns are the given labels (e.g. layer, peril, subperil), then
+    Columns are the given labels (e.g. layer, peril, subperil, source), then
     ``asset_type``, any scenario dimensions, ``metric`` ("damage_cost" or
     "ead"), ``return_period`` (NaN for EAD), and one column per quantile.
     """
@@ -131,6 +131,7 @@ EMPTY_SUMMARY_COLUMNS = [
     "layer",
     "peril",
     "subperil",
+    "source",
     "metric",
     "asset_type",
     "return_period",

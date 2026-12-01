@@ -70,6 +70,7 @@ class LayerCheck:
 class HazardCheck:
     peril: str
     subperil: str
+    source: str
     path: Path
     variable: str
     hazard: str
@@ -81,7 +82,7 @@ class HazardCheck:
 
     @property
     def label(self) -> str:
-        return f"{self.peril}/{self.subperil}"
+        return f"{self.peril}/{self.subperil}/{self.source}"
 
 
 def _usable_rows(table: pd.DataFrame, required: list[str]) -> pd.DataFrame:
@@ -136,7 +137,7 @@ def check_layer(name: str, path: Path, config: DamageConfig | None) -> LayerChec
 
 
 def check_hazard(row, data_root: Path, config: DamageConfig | None) -> HazardCheck:
-    check = HazardCheck(row.peril, row.subperil, data_root / row.path, row.variable, row.hazard)
+    check = HazardCheck(row.peril, row.subperil, row.source, data_root / row.path, row.variable, row.hazard)
     if config is not None:
         try:
             check.metric = config.intensity_metric(row.hazard)
@@ -212,6 +213,7 @@ def output_paths(data_root: Path, layer: str, hazard: HazardCheck) -> dict[str, 
         / "rp"
         / f"peril-{hazard.peril}"
         / f"subperil-{hazard.subperil}"
+        / f"source-{hazard.source}"
     )
     return {name: base / name for name in ("split.gpq", "intensity.zarr", "damage.zarr")}
 

@@ -22,7 +22,7 @@ from damages.tests import synthetic as syn
 from damages.tests.conftest import REPO
 
 WORKFLOW = REPO / "workflow" / "1-damage"
-PERIL, SUBPERIL = "flood", "synthetic"
+PERIL, SUBPERIL, SOURCE = "flood", "synthetic", "synthetic"
 LAYER_NAMES = ["line", "polygon", "point", "mixed"]
 N_SAMPLES = 20
 RTOL = 1e-5  # intensity is stored as float32
@@ -48,13 +48,22 @@ def write_inputs(data: Path, units: str = "m") -> dict[str, Path]:
     layers_csv.write_text("layer,path\n" + "".join(f"{n},processed/asset/layer-{n}.gpq\n" for n in LAYER_NAMES))
     hazards_csv = data.parent / "hazard.csv"
     hazards_csv.write_text(
-        f"peril,subperil,path,variable,hazard\n{PERIL},{SUBPERIL},processed/hazard.zarr,depth,{syn.HAZARD_KEY}\n"
+        f"peril,subperil,source,path,variable,hazard\n{PERIL},{SUBPERIL},{SOURCE},processed/hazard.zarr,depth,{syn.HAZARD_KEY}\n"
     )
     return {"workbook": workbook, "layers": layers_csv, "hazards": hazards_csv, "hazard_store": hazard}
 
 
 def output_dir(data: Path, layer: str) -> Path:
-    return data / "results" / "damage" / f"layer-{layer}" / "rp" / f"peril-{PERIL}" / f"subperil-{SUBPERIL}"
+    return (
+        data
+        / "results"
+        / "damage"
+        / f"layer-{layer}"
+        / "rp"
+        / f"peril-{PERIL}"
+        / f"subperil-{SUBPERIL}"
+        / f"source-{SOURCE}"
+    )
 
 
 @dataclass
@@ -457,6 +466,7 @@ def test_strict_fails_on_unknown_type(dataset, tmp_path):
 def check_summary(summary: pd.DataFrame, layers: dict[str, Layer]) -> None:
     assert set(summary.layer) == set(LAYER_NAMES)
     assert set(summary.peril) == {PERIL} and set(summary.subperil) == {SUBPERIL}
+    assert set(summary.source) == {SOURCE}
     assert (summary.q_5 == summary.q_50).where(summary.q_5.notna(), True).all()
     assert (summary.q_50 == summary.q_95).where(summary.q_50.notna(), True).all()
     for name, layer in layers.items():

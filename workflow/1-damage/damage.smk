@@ -8,9 +8,9 @@ types, vulnerability, damage curves and costs come from the damage
 configuration workbook (config["damage"]["config"]).
 
 For each layer and hazard:
-    split_layer      -> results/damage/{layer}/rp/{peril}/{subperil}/split.gpq
-    hazard_intensity -> results/damage/{layer}/rp/{peril}/{subperil}/intensity.zarr
-    damage           -> results/damage/{layer}/rp/{peril}/{subperil}/damage.zarr
+    split_layer      -> results/damage/{layer}/rp/{peril}/{subperil}/{source}/split.gpq
+    hazard_intensity -> results/damage/{layer}/rp/{peril}/{subperil}/{source}/intensity.zarr
+    damage           -> results/damage/{layer}/rp/{peril}/{subperil}/{source}/damage.zarr
 Then, across all layers and hazards:
     damage_summary   -> results/damage/summary.csv
 
@@ -30,7 +30,7 @@ from damages.metadata import read_metadata_table
 # Fail at parse time, listing every problem, if the metadata tables are invalid
 DAMAGE_LAYERS = read_metadata_table(config["metadata"]["layer"], "layer").set_index("layer", drop=False)
 DAMAGE_HAZARDS = read_metadata_table(config["metadata"]["hazard"], "hazard").set_index(
-    ["peril", "subperil"], drop=False
+    ["peril", "subperil", "source"], drop=False
 )
 
 
@@ -39,7 +39,11 @@ def layer_metadata(wildcards):
 
 
 def hazard_metadata(wildcards):
-    return DAMAGE_HAZARDS.loc[(wildcards.peril.removeprefix("peril-"), wildcards.subperil.removeprefix("subperil-"))]
+    return DAMAGE_HAZARDS.loc[(
+        wildcards.peril.removeprefix("peril-"),
+        wildcards.subperil.removeprefix("subperil-"),
+        wildcards.source.removeprefix("source-"),
+    )]
 
 
 def layer_path(wildcards):
@@ -105,7 +109,7 @@ rule split_layer:
     the hazard data cube.
 
     Test with:
-    snakemake -c1 example/results/damage/layer-road/rp/peril-flood/subperil-coastal/split.gpq --configfile example/config.yaml
+    snakemake -c1 example/results/damage/layer-road/rp/peril-flood/subperil-coastal/source-aqueduct/split.gpq --configfile example/config.yaml
     """
     input:
         layer = layer_path,
@@ -113,7 +117,7 @@ rule split_layer:
         script = "workflow/1-damage/damage_split.py",
     output:
         # columns: asset attributes, split_id, index_i, index_j, length_m, area_m2, share, geometry
-        split = "{data}/results/damage/{layer}/rp/{peril}/{subperil}/split.gpq",
+        split = "{data}/results/damage/{layer}/rp/{peril}/{subperil}/{source}/split.gpq",
     shell:
         """
         python {input.script:q} \
@@ -129,7 +133,7 @@ rule hazard_intensity:
     dimensions (e.g. return period, epoch, climate scenario).
 
     Test with:
-    snakemake -c1 example/results/damage/layer-road/rp/peril-flood/subperil-coastal/intensity.zarr --configfile example/config.yaml
+    snakemake -c1 example/results/damage/layer-road/rp/peril-flood/subperil-coastal/source-aqueduct/intensity.zarr --configfile example/config.yaml
     """
     input:
         split = rules.split_layer.output.split,
@@ -137,7 +141,7 @@ rule hazard_intensity:
         script = "workflow/1-damage/damage_intensity.py",
     output:
         # dimensions: (split, ...hazard_dims), aligned with rows of split.gpq
-        intensity = directory("{data}/results/damage/{layer}/rp/{peril}/{subperil}/intensity.zarr"),
+        intensity = directory("{data}/results/damage/{layer}/rp/{peril}/{subperil}/{source}/intensity.zarr"),
     params:
         variable = lambda wildcards: hazard_metadata(wildcards).variable,
     shell:
@@ -156,7 +160,7 @@ rule damage:
     assets and totals by asset type.
 
     Test with:
-    snakemake -c1 example/results/damage/layer-road/rp/peril-flood/subperil-coastal/damage.zarr --configfile example/config.yaml
+    snakemake -c1 example/results/damage/layer-road/rp/peril-flood/subperil-coastal/source-aqueduct/damage.zarr --configfile example/config.yaml
     """
     input:
         damage_config = config["damage"]["config"],
@@ -166,7 +170,7 @@ rule damage:
     output:
         # groups: split, asset, asset_type
         # dimensions: (split|asset|asset_type, ...hazard_dims, return_period, quantile)
-        damage = directory("{data}/results/damage/{layer}/rp/{peril}/{subperil}/damage.zarr"),
+        damage = directory("{data}/results/damage/{layer}/rp/{peril}/{subperil}/{source}/damage.zarr"),
     params:
         hazard = lambda wildcards: hazard_metadata(wildcards).hazard,
         n_samples = config["damage"]["n_samples"],
@@ -194,9 +198,9 @@ rule damage:
 
 def all_damage_outputs(wildcards):
     return [
-        f"{wildcards.data}/results/damage/layer-{layer}/rp/peril-{peril}/subperil-{subperil}/damage.zarr"
+        f"{wildcards.data}/results/damage/layer-{layer}/rp/peril-{peril}/subperil-{subperil}/source-{source}/damage.zarr"
         for layer in DAMAGE_LAYERS.layer
-        for peril, subperil in zip(DAMAGE_HAZARDS.peril, DAMAGE_HAZARDS.subperil)
+        for peril, subperil, source in zip(DAMAGE_HAZARDS.peril, DAMAGE_HAZARDS.subperil, DAMAGE_HAZARDS.source)
     ]
 
 

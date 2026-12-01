@@ -180,12 +180,12 @@ damage (rehabiliation) costs to the road network due to fluvial flooding, we'd
 run the following:
 
 ```shell
-snakemake --dry-run --cores 1 data/results/damage/layer-road/rp/peril-flood/subperil-fluvial/ensemble-0/damage.zarr
+snakemake --dry-run --cores 1 data/results/damage/layer-road/rp/peril-flood/subperil-fluvial/source-jba/damage.zarr
 ```
 
 Parts of the requested file path are parameterisable, e.g. `layer-road`,
-`peril-flood`, `subperil-fluvial`. By varying these 'wildcards' different
-outputs can be produced.
+`peril-flood`, `subperil-fluvial`, `source-jba`. By varying these 'wildcards'
+different outputs can be produced.
 
 Note that the `--dry-run` flag asks `snakemake` to report on what work (if any)
 is necessary. As jobs can be long running, this is useful to check beforehand.
@@ -219,7 +219,9 @@ hazard grids, looks up hazard intensity and samples damages with
 and costs in a damage configuration workbook.
 
 Currently, layers and hazards are listed in `config/layer.csv` and
-`config/hazard.csv`. See `docs/src/damages.md` for inputs, outputs and method.
+`config/hazard.csv`, keyed by peril, subperil and source. See
+`docs/src/damages.md` for inputs, outputs and method, and `docs/src/hazards.md`
+for hazard preparation.
 
 The `example/` directory holds a small set of open data to run it on:
 

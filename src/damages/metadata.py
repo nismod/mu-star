@@ -18,9 +18,9 @@ NAME_PATTERN = re.compile(r"\w+")
 TABLES = {
     "layer": {"required": ["layer", "path"], "names": ["layer"], "key": ["layer"]},
     "hazard": {
-        "required": ["peril", "subperil", "path", "variable", "hazard"],
-        "names": ["peril", "subperil"],
-        "key": ["peril", "subperil"],
+        "required": ["peril", "subperil", "source", "path", "variable", "hazard"],
+        "names": ["peril", "subperil", "source"],
+        "key": ["peril", "subperil", "source"],
     },
 }
 

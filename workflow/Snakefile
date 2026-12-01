@@ -15,6 +15,7 @@ wildcard_constraints:
     layer=r"layer-\w+",
     peril=r"peril-\w+",
     subperil=r"subperil-\w+",
+    source=r"source-\w+",
     ensemble=r"ensemble-\d+",
     scenario=r"[A-Za-z0-9][A-Za-z0-9_-]*",
     sector = r"transport|energy|water|building",

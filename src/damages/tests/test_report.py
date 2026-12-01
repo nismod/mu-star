@@ -49,9 +49,9 @@ def test_report_problems(tmp_path):
     layers.write_text("layer,path\npower,processed/asset/layer-power.gpq\nwater,processed/asset/layer-water.gpq\n")
     hazards = tmp_path / "hazard.csv"
     hazards.write_text(
-        "peril,subperil,path,variable,hazard\n"
-        "flood,coastal,processed/hazard/rp/peril-flood/subperil-coastal.zarr,depth,coastal_aqueduct\n"
-        "cyclone,wind,processed/hazard/rp/peril-cyclone/subperil-wind.zarr,wind_speed,wind_storm\n"
+        "peril,subperil,source,path,variable,hazard\n"
+        "flood,coastal,aqueduct,processed/hazard/rp/peril-flood/subperil-coastal.zarr,depth,coastal_aqueduct\n"
+        "cyclone,wind,storm,processed/hazard/rp/peril-cyclone/subperil-wind.zarr,wind_speed,wind_storm\n"
     )
     args = ["--data-root", tmp_path, "--layers", layers, "--hazards", hazards]
     config = ["--damage-config", EXAMPLE / "config" / "asset-type-cost-curves.xlsx"]
@@ -77,7 +77,7 @@ def test_report_metadata_problems(tmp_path):
     layers = tmp_path / "layer.csv"
     layers.write_text("layer,path\nroad,a.gpq\nroad,b.gpq\nbad-name,c.gpq\n")
     hazards = tmp_path / "hazard.csv"
-    hazards.write_text("peril,subperil,path,variable,hazard\nflood,,a.zarr,depth,h\n")
+    hazards.write_text("peril,subperil,source,path,variable,hazard\nflood,,aqueduct,a.zarr,depth,h\n")
     result = _run(
         "--data-root",
         tmp_path,

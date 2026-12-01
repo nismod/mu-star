@@ -36,12 +36,12 @@ rule collate_SWIO_RAFI_flooding:
     Collate SWIO RAFI flood rasters, label with metadata and output as Zarr store.
 
     Test with:
-    snakemake -c1 data/processed/hazard/rp/peril-flood/subperil-pluvial.zarr
+    snakemake -c1 data/processed/hazard/rp/peril-flood/subperil-pluvial/source-swio_rafi.zarr
     """
     input:
         raster_dir = "{data}/incoming/hazard/rp/peril-flood/subperil-pluvial/swio-rafi-extratropical",
     output:
-        cube = directory("{data}/processed/hazard/rp/peril-flood/subperil-pluvial.zarr"),
+        cube = directory("{data}/processed/hazard/rp/peril-flood/subperil-pluvial/source-swio_rafi.zarr"),
     run:
         import glob
         from pathlib import Path
@@ -61,7 +61,7 @@ rule collate_SWIO_RAFI_flooding:
         data = []
         for (rp, path) in rp_to_path:
             da = xr.open_dataset(path).band_data.squeeze().drop_vars("band")
-            da = da.rename("inundation")
+            da = da.rename("inundation_depth")
             da.attrs["long_name"] = "flooding inundation depth"
             # There's no metadata or documentation, but from a histogram I
             # think the source is in centimetres

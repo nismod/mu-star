@@ -26,6 +26,7 @@ def test_example_workflow(tmp_path):
     summary = pd.read_csv(target)
     assert set(summary.layer) == {"road", "power"}
     assert set(summary.subperil) == {"coastal", "wind"}
+    assert set(summary.source) == {"aqueduct", "storm"}
     assert (summary.status == "calculated").any()
 
     roads_wind = summary[(summary.layer == "road") & (summary.subperil == "wind")]
@@ -36,7 +37,17 @@ def test_example_workflow(tmp_path):
     assert (power_wind.q_5 > 0).all()
     assert (power_wind.q_5 <= power_wind.q_50).all() and (power_wind.q_50 <= power_wind.q_95).all()
 
-    damage = data / "results" / "damage" / "layer-power" / "rp" / "peril-flood" / "subperil-coastal" / "damage.zarr"
+    damage = (
+        data
+        / "results"
+        / "damage"
+        / "layer-power"
+        / "rp"
+        / "peril-flood"
+        / "subperil-coastal"
+        / "source-aqueduct"
+        / "damage.zarr"
+    )
     split = xr.open_zarr(damage, group="split", consolidated=False)
     assert split.damage_fraction.dims == ("split", "rcp", "epoch", "return_period", "quantile")
     fraction = split.damage_fraction.load()
