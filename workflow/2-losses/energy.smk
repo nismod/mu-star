@@ -1,6 +1,6 @@
 """Energy criticality: the unmet demand when one component of a network fails.
 
-compute_energy_criticality analyses the network named in its paths ({network}), with demand shares from
+The rule compute_energy_criticality analyses the network named in its paths ({network}), with demand shares from
 workflow/0-preprocess/energy.smk and, if set, the line circuits table in the incoming folder (on Mauritius read from
 the CEB network map). It fails each substation, transmission line, transformer and plant and solves a linear power
 flow on the lines and transformers above max_radial_line_voltage_kv (src/energy/criticality.py), and fails each
@@ -33,7 +33,7 @@ rule compute_energy_criticality:
     Fail each component of a network in turn and record the unmet demand at peak (MW) and per day of outage (MWh, at
     average demand): each substation, transmission line, transformer and plant by a linear power flow on the lines and
     transformers above max_radial_line_voltage_kv, and each distribution line, at or below it, from the connectivity
-    of the network, run radially without switching.
+    of the network, in radial operation without switching.
 
     Test with:
     snakemake -c1 data/results/energy/<date>-results/criticality/inferred-provided-mauritius-rodrigues/criticality.csv

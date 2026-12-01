@@ -1,17 +1,18 @@
 """Unmet demand when one distribution line fails, from the connectivity of the network (N-1 criticality).
 
-The distribution lines, those at or below ``max_radial_line_voltage_kv``, are run radially, as distribution networks
-are in normal operation. Each supply point feeds the nodes of its service area (``area_bus_id`` in
-``service_weights_nodes.csv``) along the shortest routes through the area's lines; the area's other lines and the
-lines between areas are open (``in_service`` is false). A failed line cuts off the nodes beyond it until it is
-repaired: switching, which could restore some of them through another route, is left out. A part cut off keeps supply
-only from a plant of an ``island_carriers`` type (thermal, hydro) within it, up to the plant's capacity. The lines
-that the build adds between a substation or plant and the nearest road (its anchors) fail with the substation or
-plant, not alone.
+The distribution lines, those at or below ``max_radial_line_voltage_kv``, are in radial operation, the normal
+operation of distribution networks. Each supply point feeds the nodes of its service area (``area_bus_id`` in
+``service_weights_nodes.csv``) along the shortest paths through the area's lines; the area's other lines and the
+lines between areas are open (``in_service`` is false). A failed line cuts off the nodes downstream of it until it is
+repaired: switching, which could restore supply to some of them through another path, is not modelled. A part cut
+off keeps supply only from a plant of an ``island_carriers`` type (thermal, hydro) within it, up to the plant's
+capacity. The lines that the build adds between a substation or plant and the nearest road (its anchors) fail with
+the substation or plant, not separately.
 
-For one failure without switching, a power flow would add nothing: the nodes beyond the failed line lose supply, and
-the rest of the network only loses load. ``energy.criticality`` therefore uses this analysis for the distribution
-lines, and a power flow for the meshed network above them.
+Without switching, a power flow would give the same unmet demand: in radial operation, a failure cuts off the nodes
+downstream of the failed line and can only reduce the flows on the lines that remain in service.
+``energy.criticality`` therefore uses this analysis for the distribution lines, and a power flow for the meshed
+network above them.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ def _area_failures(
     The lines in service are those on the shortest routes from ``root`` through ``area_lines``; of two lines between
     the same nodes, the shorter. ``service_weight`` (each node's share of its island's demand), ``plant_capacity_mw``
     and ``has_island_carrier`` are indexed by node. Returns a frame indexed by the line_id of each line in service,
-    with the ``CUT_COLUMNS`` of the nodes beyond it.
+    with the ``CUT_COLUMNS`` of the nodes downstream of it.
     """
     graph = nx.Graph()
     graph.add_nodes_from([root, *service_weight.index])
@@ -57,7 +58,7 @@ def _area_failures(
         }
     ).to_dict("index")
     rows = {}
-    for node in nx.dfs_postorder_nodes(tree, root):  # each node after the nodes beyond it
+    for node in nx.dfs_postorder_nodes(tree, root):  # each node after the nodes downstream of it
         if node == root:
             continue
         parent = parent_of[node][0]
@@ -79,7 +80,7 @@ def distribution_failures(
     island_carriers: tuple[str, ...],
     supplied_share: dict[str, pd.Series] | None = None,
 ) -> tuple[pd.DataFrame, dict[str, float], dict[str, int]]:
-    """Return the unmet demand (MW) when each distribution line fails, with the distribution lines run radially.
+    """Return the unmet demand (MW) when each distribution line fails, with the distribution lines in radial operation.
 
     ``lines`` are the network's distribution lines (``bus0``, ``bus1``, ``length`` and ``source``) and ``plants`` its
     generators (``bus``, ``p_nom`` and ``carrier``). A line whose ``source`` ends in ``_anchor`` is one the build adds

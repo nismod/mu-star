@@ -91,10 +91,9 @@ energy:
     # area along the distribution lines. Keep it between the voltage of the
     # distribution lines (11 kV in the estimated network) and that of the
     # transmission lines (66 kV). Below the distribution lines, it would move
-    # them into the power flow, in meshed operation with every line in
-    # service, for more than 100,000 core-hours; for the lines of the
-    # estimated distribution network, the rule stops with an error and the
-    # demand step warns.
+    # them into the power flow, all in service, for about 75,000 to 160,000
+    # core-hours; for the lines of the estimated distribution network, the
+    # rule stops with an error and the demand step warns.
     # IEC 60038:2009+AMD1:2021 (IEC standard voltages) lists three-phase
     # systems above 1 kV and up to 35 kV, such as 11, 22 and 33 kV, in
     # Table 3, apart from those above 35 kV (Table 4). PyPSA-Earth builds its

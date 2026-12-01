@@ -3,8 +3,8 @@
 ``max_radial_line_voltage_kv`` (35 kV by default) splits the network. The lines above it are in meshed operation:
 each substation, transmission line, transformer and power plant is failed in turn and the network is solved as a
 linear power flow (PyPSA, HiGHS) at peak and at average demand, first with nothing failed. The lines at or below it
-are distribution lines, in radial operation: each is failed in turn from the connectivity of the network
-(``energy.connectivity``), which for one failure without switching gives what a power flow would. The power flow:
+are distribution lines in radial operation: each is failed in turn from the connectivity of the network
+(``energy.connectivity``), which without switching gives the same unmet demand as a power flow. The power flow:
 
 - Buses are the points where the lines and transformers above that voltage meet, at the voltage the network gives
   them. A substation's demand sits on its transmission bus: of its buses above that voltage, the one of lowest

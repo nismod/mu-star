@@ -28,8 +28,8 @@ from energy.criticality import DEFAULT_ISLAND_CARRIERS, DEFAULT_MAX_RADIAL_LINE_
     type=float,
     default=DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV,
     show_default=True,
-    help="Lines above this voltage are run meshed and solved by power flow; lines at or below it are distribution "
-    "lines, run radially and failed by connectivity.",
+    help="Lines above this voltage are transmission lines in meshed operation (power flow); lines at or below it are "
+    "distribution lines in radial operation (connectivity).",
 )
 @click.option("--s-max-pu", "s_max_pu", type=float, default=1.0, show_default=True)
 @click.option("--island-carrier", "island_carriers", multiple=True, default=DEFAULT_ISLAND_CARRIERS, show_default=True)
