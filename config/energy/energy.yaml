@@ -70,8 +70,11 @@ energy:
     weight_population: 0.4
 
   criticality:
-    # Unmet demand when each substation, transmission line or plant of
-    # inferred-provided fails (workflow/2-losses/energy.smk).
+    # Unmet demand when each substation, transmission line or plant of a
+    # network fails (workflow/2-losses/energy.smk). The network that
+    # build_energy_criticality analyses, with the region added:
+    # inferred-provided or inferred-osm.
+    network: inferred-provided
     # Lines above this voltage are run meshed and make up the network of the
     # power flow; lines at or below it are distribution lines, run radially
     # (each fed from one substation), and are left out of the power flow.

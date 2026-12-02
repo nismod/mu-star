@@ -1,4 +1,4 @@
-"""Write the N-1 criticality tables of inferred-provided by power flow (see energy.criticality)."""
+"""Write the N-1 criticality tables of a network by power flow (see energy.criticality)."""
 
 import logging
 from pathlib import Path

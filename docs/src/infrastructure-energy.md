@@ -192,7 +192,7 @@ and the region from `config/energy/energy.yaml`, and the data folder from
 ```shell
 # the three networks
 snakemake -c1 build_energy_networks
-# the criticality of the combined network, in a results folder with the pack's date
+# the criticality of the network set by criticality.network, in a results folder with the pack's date
 snakemake -c1 build_energy_criticality
 ```
 
@@ -208,6 +208,16 @@ snakemake -c1 "data/processed/energy/$MODEL_DATA/networks/base-mauritius/base-ma
 # the combined network, then its demand shares
 snakemake -c1 "data/processed/energy/$MODEL_DATA/networks/inferred-provided-mauritius-rodrigues/inferred-provided-mauritius-rodrigues.nc"
 snakemake -c1 "data/processed/energy/$MODEL_DATA/demand/inferred-provided-mauritius-rodrigues/service_weights_nodes.csv"
+```
+
+To analyse another network, set `criticality.network`, or ask for the
+network's results by path. The rule first builds the network's demand shares
+in the pack's folder, so replace a linked pack with a copy first (see "Setting
+up the data"):
+
+```shell
+# the results folder takes the pack's date: 20261012-model-data gives 20261012-results
+snakemake -c1 "data/results/energy/${MODEL_DATA%-model-data}-results/criticality/inferred-osm-mauritius-rodrigues/criticality.csv"
 ```
 
 Add `-n` to a command to list the jobs it would run without running them.
@@ -230,6 +240,7 @@ The criticality rule reads its settings from `criticality` in
 
 | Setting | Default | Effect |
 | --- | --- | --- |
+| `network` | inferred-provided | The network that `build_energy_criticality` analyses, with the region added: `inferred-provided` or `inferred-osm`. |
 | `max_radial_line_voltage_kv` | 35 | Lines above it are transmission lines, run meshed and solved by power flow; lines at or below it are distribution lines, left out of the power flow. Keep it between the two voltages (see "Criticality" above). |
 | `island_carriers` | thermal, hydro | Plants that keep supply going in a part of the network cut off from the rest. |
 | `line_circuits` | `Power Transmission/ceb_line_circuits.csv` | Each CEB line's route, design voltage and circuits, for the power flow. Optional. |
@@ -253,14 +264,14 @@ ratings.
   - `generators.csv`, `lines.csv` and `validation.json`, for review;
     `validation.json` compares the network with CEB's published line length
     (479 km of 66 kV lines; 10,492 km of all lines) and installed capacity.
-- `data/processed/energy/<model_data>/demand/inferred-provided-<region>/`:
+- `data/processed/energy/<model_data>/demand/<network>/`:
   - `service_areas.geoparquet`: the service area of each substation;
   - `service_weights_substations.csv` and `service_weights_nodes.csv`: each
     area's and each node's share of its island's demand;
   - `demand_levels.csv`: each island's peak and average demand, with its
     source.
-- `data/results/energy/<date>-results/criticality/inferred-provided-<region>/`,
-  where `<date>` is the date of the pack:
+- `data/results/energy/<date>-results/criticality/<network>/`, where
+  `<date>` is the date of the pack:
   - `criticality.csv`: one row per substation, line and plant, with
     `unmet_mwh_per_day` and `unmet_peak_mw` when that component fails, and
     `line_limits_peak_mw`, the part of `unmet_peak_mw` due to line ratings;

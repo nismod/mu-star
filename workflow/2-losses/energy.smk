@@ -1,11 +1,11 @@
-"""Energy criticality: the unmet demand when one substation, transmission line or power plant fails.
+"""Energy criticality: the unmet demand when one substation, transmission line, transformer or power plant fails.
 
-compute_energy_criticality uses the inferred-provided network and demand shares from
-workflow/0-preprocess/energy.smk and, if set, two tables in the incoming folder (line circuits,
+compute_energy_criticality analyses the network named in its paths ({network}), with demand shares
+from workflow/0-preprocess/energy.smk and, if set, two tables in the incoming folder (line circuits,
 substation names; on Mauritius read from the CEB network map). The target rule
-build_energy_criticality asks for its tables in the data folder set by data_root, so
-`snakemake -c1 build_energy_criticality` runs it. Settings are under criticality in
-config/energy/energy.yaml; the method is in src/energy/criticality.py and
+build_energy_criticality asks for the tables of the network set by criticality.network, in the data
+folder set by data_root, so `snakemake -c1 build_energy_criticality` runs it. Settings are under
+criticality in config/energy/energy.yaml; the method is in src/energy/criticality.py and
 docs/src/infrastructure-energy.md.
 """
 
@@ -16,8 +16,10 @@ CRITICALITY = ENERGY.get("criticality", {})
 CRITICALITY_TABLES = {
     name: f"{INCOMING_DIR}/{CRITICALITY[name]}" for name in ("line_circuits", "substation_names") if CRITICALITY.get(name)
 }
+# The network of the usual run: the name set by criticality.network, with the region added.
+CRITICALITY_NETWORK = f"{CRITICALITY.get('network', 'inferred-provided')}-{REGION_SLUG}"
 # Results of the model-data pack: 20261012-model-data gives 20261012-results.
-CRITICALITY_DIR = f"{{data}}/results/energy/{results_name(ENERGY)}/criticality/{INFERRED_PROVIDED_NAME}"
+CRITICALITY_DIR = f"{{data}}/results/energy/{results_name(ENERGY)}/criticality/{{network}}"
 
 
 def criticality_table_options(wildcards, input):
@@ -27,17 +29,19 @@ def criticality_table_options(wildcards, input):
 
 rule compute_energy_criticality:
     """
-    Fail each substation, transmission line and power plant of inferred-provided in turn,
-    solve a linear power flow on the lines above max_radial_line_voltage_kv, and record the
-    unmet demand at peak (MW) and per day of outage (MWh, at average demand).
+    Fail each substation, transmission line, transformer and power plant of a network in turn,
+    solve a linear power flow on the lines and transformers above max_radial_line_voltage_kv, and
+    record the unmet demand at peak (MW) and per day of outage (MWh, at average demand).
 
     Test with:
     snakemake -c1 data/results/energy/<date>-results/criticality/inferred-provided-mauritius-rodrigues/criticality.csv
     """
+    wildcard_constraints:
+        network=r"[^/]+",
     input:
-        network=f"{NETWORKS_DIR}/{INFERRED_PROVIDED_NAME}/{INFERRED_PROVIDED_NAME}.nc",
-        substation_weights=f"{DEMAND_DIR}/{INFERRED_PROVIDED_NAME}/service_weights_substations.csv",
-        demand_levels=f"{DEMAND_DIR}/{INFERRED_PROVIDED_NAME}/demand_levels.csv",
+        network=f"{NETWORKS_DIR}/{{network}}/{{network}}.nc",
+        substation_weights=f"{DEMAND_DIR}/{{network}}/service_weights_substations.csv",
+        demand_levels=f"{DEMAND_DIR}/{{network}}/demand_levels.csv",
         script=ancient("workflow/2-losses/energy_criticality.py"),
         **CRITICALITY_TABLES,
     output:
@@ -75,10 +79,11 @@ rule compute_energy_criticality:
 
 rule build_energy_criticality:
     """
-    Build the criticality tables of inferred-provided in the data folder set by data_root (data/ by default).
+    Build the criticality tables of the network set by criticality.network (inferred-provided-<region>
+    by default), in the data folder set by data_root (data/ by default).
 
     Run with:
     snakemake -c1 build_energy_criticality
     """
     input:
-        expand(rules.compute_energy_criticality.output, data=ENERGY_DATA_ROOT),
+        expand(rules.compute_energy_criticality.output, data=ENERGY_DATA_ROOT, network=CRITICALITY_NETWORK),

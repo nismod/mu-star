@@ -32,7 +32,9 @@ Built networks (``01_networks.ipynb``):
 
 Criticality (``02_criticality.ipynb``):
 
-- ``CRITICALITY_DIR``: <data>/results/energy/<date>-results/criticality/inferred-provided-<region>.
+- ``CRITICALITY_NETWORK``: the network set by ``criticality.network`` in the energy config, with the region added
+  (inferred-provided-<region> by default).
+- ``CRITICALITY_DIR``: its results, <data>/results/energy/<date>-results/criticality/<network>.
 - ``MAX_RADIAL_LINE_VOLTAGE_KV``: lines above it are transmission lines, the rest distribution lines.
 - ``load_criticality()``: ``(summary, by_area)``, the two tables of ``build_energy_criticality``.
 - ``demand_levels()``: each island's peak and average demand, with its source.
@@ -559,7 +561,7 @@ def explore_network(name, *, roads=True, clip=None, map_style="open-street-map")
 
 # --- Criticality ------------------------------------------------------------------
 
-CRITICALITY_NETWORK = f"inferred-provided-{REGION_SLUG}"
+CRITICALITY_NETWORK = f"{_setting('criticality', 'network', default='inferred-provided')}-{REGION_SLUG}"
 CRITICALITY_DIR = energy_paths.results_energy_dir(DATA_ROOT) / "criticality" / CRITICALITY_NETWORK
 MAX_RADIAL_LINE_VOLTAGE_KV = float(_setting("criticality", "max_radial_line_voltage_kv", default=35))
 RUN_CRITICALITY = "snakemake -c1 build_energy_criticality"

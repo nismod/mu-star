@@ -441,27 +441,29 @@ rule fetch_energy_population:
 
 rule build_energy_demand:
     """
-    Estimate the demand share of each substation and node of inferred-provided,
-    the area each substation supplies, and the peak and average demand.
+    Estimate the demand share of each substation and node of a network, the
+    area each substation supplies, and the peak and average demand.
 
     Test with:
     snakemake -c1 data/processed/energy/<model_data>/demand/inferred-provided-mauritius-rodrigues/service_weights_nodes.csv
     """
+    wildcard_constraints:
+        network=r"[^/]+",
     input:
-        nodes=f"{NETWORKS_DIR}/{INFERRED_PROVIDED_NAME}/geoparquet/{INFERRED_PROVIDED_NAME}-nodes.geoparquet",
+        nodes=f"{NETWORKS_DIR}/{{network}}/geoparquet/{{network}}-nodes.geoparquet",
         aoi=f"{{data}}/{OSM_AOI}",
         population=POPULATION_RASTER,
         nightlights=NIGHTLIGHT_COMPOSITE,
         demand_levels=f"{INCOMING_DIR}/{DEMAND_LEVELS_FILE}",
         script=ancient("workflow/0-preprocess/energy_build_demand.py"),
     output:
-        service_areas=f"{DEMAND_DIR}/{INFERRED_PROVIDED_NAME}/service_areas.geoparquet",
-        substation_weights=f"{DEMAND_DIR}/{INFERRED_PROVIDED_NAME}/service_weights_substations.csv",
-        node_weights=f"{DEMAND_DIR}/{INFERRED_PROVIDED_NAME}/service_weights_nodes.csv",
-        demand_levels=f"{DEMAND_DIR}/{INFERRED_PROVIDED_NAME}/demand_levels.csv",
-        metadata=f"{DEMAND_DIR}/{INFERRED_PROVIDED_NAME}/metadata.json",
+        service_areas=f"{DEMAND_DIR}/{{network}}/service_areas.geoparquet",
+        substation_weights=f"{DEMAND_DIR}/{{network}}/service_weights_substations.csv",
+        node_weights=f"{DEMAND_DIR}/{{network}}/service_weights_nodes.csv",
+        demand_levels=f"{DEMAND_DIR}/{{network}}/demand_levels.csv",
+        metadata=f"{DEMAND_DIR}/{{network}}/metadata.json",
     params:
-        output_dir=f"{DEMAND_DIR}/{INFERRED_PROVIDED_NAME}",
+        output_dir=f"{DEMAND_DIR}/{{network}}",
         weight_nightlights=DEMAND.get("weight_nightlights", 0.6),
         weight_population=DEMAND.get("weight_population", 0.4),
     shell:
