@@ -69,27 +69,30 @@ its own folder in `data/processed/energy/<model_data>/`:
 
 ### Criticality
 
-The criticality analysis measures how much each component of
-`inferred-provided-<region>` matters for supply: the unmet demand when that
-substation, transmission line or power plant fails on its own (an N-1
-analysis). It
-involves no hazard and runs once. Whether a hazard event damages a component
-depends on the hazard intensity at the component and on the component's
-vulnerability curve; this analysis gives the consequence for supply if it
-does.
+The criticality analysis measures how much each component of a network
+matters for supply: the unmet demand when that substation, transmission line,
+transformer or power plant fails on its own (an N-1 analysis). It analyses the
+network set by `criticality.network` in `config/energy/energy.yaml`,
+`inferred-provided-<region>` by default, and runs the same way on any network:
+where the network gives a value the analysis needs, such as a line's rating,
+the analysis uses it, and where it does not, a default fills the gap. The
+outputs mark which values are defaults. The analysis involves no hazard and
+runs once. Whether a hazard event damages a component depends on the hazard
+intensity at the component and on the component's vulnerability curve; this
+analysis gives the consequence for supply if it does.
 
 For each failure, a linear optimal power flow (PyPSA) supplies as much demand
 as the remaining network allows. The power flow includes the lines above
 `max_radial_line_voltage_kv` in `config/energy/energy.yaml`, which are run
-meshed: in `inferred-provided`, the CEB 66 kV network. The lines at or below
-it are distribution lines, each fed from one substation, and are left out:
-the demand of each substation's service area, from the demand shares above,
-sits on the substation's 66 kV bus, as do the plants assigned to the
-substation. Rodrigues, which has no CEB lines, is a single bus with all its
-plants and demand. The demand the power flow cannot supply is the unmet
-demand: demand minus supply, at each substation. On Rodrigues, the unmet
-demand of the single bus is split between the power stations' areas in
-proportion to their demand.
+meshed, and the transformers between them: in `inferred-provided`, the CEB
+66 kV network. The lines at or below it are distribution lines, each fed from
+one substation, and are left out: the demand of each substation's service
+area, from the demand shares above, sits on the substation's 66 kV bus, as do
+the plants assigned to the substation. Rodrigues, which has no CEB lines, is a
+single bus with all its plants and demand. The demand the power flow cannot
+supply is the unmet demand: demand minus supply, at each substation. On
+Rodrigues, the unmet demand of the single bus is split between the power
+stations' areas in proportion to their demand.
 
 No single voltage separates transmission from distribution: 132 kV lines are
 transmission in Scotland but distribution in England and Wales. The default of
@@ -100,25 +103,31 @@ it. CEB runs its transmission at 66 kV and its distribution at 22 and 6.6 kV.
 Keep the setting between the voltage of the distribution lines and that of
 the transmission lines. Lowered below the distribution lines (11 kV in the
 estimated network), it would move them into the power flow, which would run
-them meshed, with every line in service instead of radially, and solve each
-voltage as a separate network, since it leaves out the transformers between
-voltages. The rule therefore stops with an error, before it builds the model,
-when lines of the estimated distribution network or lines of more than one
-voltage would enter the power flow. It warns when no line is above the
-setting, and `metadata.json` keeps the warning.
+them meshed, with every line in service instead of radially. The rule
+therefore stops with an error, before it builds the model, when lines of the
+estimated distribution network would enter the power flow. It warns when no
+line is above the setting, and `metadata.json` keeps the warning.
 
-A failed substation takes its bus out of the network, with the lines and
-plants connected to it, so the demand of its whole area is unmet. Lines and
-plants carry no demand, so the unmet demand when one of them fails lies in the
-areas of the substations that the remaining network cannot fully supply. A
-transmission line made of several segments fails as a whole. A part of the network cut off
-from the rest keeps supply only if it has a thermal or hydro plant, because
-solar and wind farms disconnect when they lose the grid.
+A failed substation takes its buses out of the network, at every voltage,
+with the lines, transformers and plants connected to them, so the demand of
+its whole area is unmet. A transformer between two voltages of the power flow
+fails on its own; one between the transmission and distribution networks fails
+with its substation. Lines and plants carry no demand, so the unmet demand
+when one of them fails lies in the areas of the substations that the remaining
+network cannot fully supply. A transmission line made of several segments
+fails as a whole. A part of the network cut off from the rest keeps supply
+only if it has a thermal or hydro plant, because solar and wind farms
+disconnect when they lose the grid.
 
-A line's rating is its number of circuits, read from CEB's map, times the
-rating of one circuit of a standard PyPSA line type at the voltage the line
-runs at in the network, 66 kV: 53.7 MVA for lines built for 66 kV and 73.7 MVA
-for lines built for 132 kV.
+A line keeps the rating and reactance the network gives it where the network
+marks them as given (`s_nom_inferred` and `x_inferred` false), as a network
+built from CEB's data would. The networks the workflow builds mark neither, so
+each line takes the defaults of a standard PyPSA line type: its number of
+circuits, read from CEB's map, times the rating of one circuit at the voltage
+the line runs at in the network, 66 kV (53.7 MVA for lines built for 66 kV and
+73.7 MVA for lines built for 132 kV), and the type's reactance per km times
+the line's length, divided by its circuits. A transformer's rating and
+reactance come from the network.
 
 The two tables read from CEB's map are optional, and are named under
 `criticality` in `config/energy/energy.yaml`. Without the line circuits table,
@@ -245,12 +254,12 @@ The criticality rule reads its settings from `criticality` in
 | `island_carriers` | thermal, hydro | Plants that keep supply going in a part of the network cut off from the rest. |
 | `line_circuits` | `Power Transmission/ceb_line_circuits.csv` | Each CEB line's route, design voltage and circuits, for the power flow. Optional. |
 | `substation_names` | `Substation/ceb_substation_names.csv` | The substations' names. Optional. |
-| `line_types` | 149-AL1/24-ST1A for lines built for 66 kV, 243-AL1/39-ST1A for 132 kV | The PyPSA line type of one circuit, which sets a line's rating in the power flow. |
+| `line_types` | 149-AL1/24-ST1A for lines built for 66 kV, 243-AL1/39-ST1A for 132 kV | The PyPSA line type of one circuit, which sets a line's default rating and reactance in the power flow. |
 | `s_max_pu` | 1.0 | The share of a line's rating that the power flow can use after a failure. |
 
-`line_limits_peak_mw` in `criticality.csv` gives the unmet demand that line
-ratings add to a failure; it is zero for every failure with the current
-ratings.
+`line_limits_peak_mw` in `criticality.csv` gives the unmet demand that the
+ratings of lines and transformers add to a failure; it is zero for every
+failure with the current ratings.
 
 ## Outputs
 
@@ -272,9 +281,10 @@ ratings.
     source.
 - `data/results/energy/<date>-results/criticality/<network>/`, where
   `<date>` is the date of the pack:
-  - `criticality.csv`: one row per substation, line and plant, with
-    `unmet_mwh_per_day` and `unmet_peak_mw` when that component fails, and
-    `line_limits_peak_mw`, the part of `unmet_peak_mw` due to line ratings;
+  - `criticality.csv`: one row per substation, line, transformer and plant,
+    with `unmet_mwh_per_day` and `unmet_peak_mw` when that component fails,
+    and `line_limits_peak_mw`, the part of `unmet_peak_mw` due to the ratings
+    of lines and transformers;
   - `criticality_by_area.csv`: one row for each failure and each service
     area left with unmet demand, with the same two quantities. `area_bus_id`
     names the area by the bus of its substation (or power station, on
@@ -283,8 +293,9 @@ ratings.
     can move that shortfall from one area to another, so a failure's areas
     can add up to more than its value in `criticality.csv`;
   - `line_ratings.csv`: the rating of each transmission line segment, with
-    its line (`asset_id`), the voltage it was built for, its circuits and the
-    voltage it runs at;
+    its line (`asset_id`), the voltage it was built for, its circuits, the
+    voltage it runs at, and `rating_inferred`, true where the rating is a
+    default rather than the network's own;
   - `metadata.json`: the inputs and settings, the unmet demand with nothing
     failed, counts of components, and any warning about
     `max_radial_line_voltage_kv`.

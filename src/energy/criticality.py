@@ -1,18 +1,25 @@
-"""Unmet demand when one substation, transmission line or power plant fails (N-1 criticality), by power flow.
+"""Unmet demand when one substation, transmission line, transformer or power plant fails (N-1 criticality), by power
+flow.
 
-The lines above ``max_radial_line_voltage_kv`` (35 kV by default), which are run meshed, are solved as a
+The lines above ``max_radial_line_voltage_kv`` (35 kV by default), which are in meshed operation, are solved as a
 linear power flow (PyPSA, HiGHS) at peak and at average demand, first with nothing failed, then with each
-asset failed in turn. The lines at or below it are distribution lines, run radially, and are left out:
+asset failed in turn. The lines at or below it are distribution lines, in radial operation, and are left out:
 
-- Buses are the points where the lines above that voltage meet, at the voltage the network gives them. A
-  substation's demand and plants sit on the transmission bus at the substation. An island without such
-  lines (Rodrigues) is one bus with all its plants and demand.
-- A line's rating is its number of circuits times the rating of one circuit of its PyPSA line type at
-  the line's voltage; its reactance is the type's reactance per km times its length, divided by its
-  circuits. The type is chosen by the voltage the line was built for. A line circuits table (on
-  Mauritius, ``ceb_line_circuits.csv``) gives each line's route, design voltage and circuits; without
-  one, each line has one circuit built for the voltage it runs at. The segments of one route fail
-  together; without a table, a route is the run of segments between two substations or junctions.
+- Buses are the points where the lines and transformers above that voltage meet, at the voltage the network gives
+  them. A substation's demand sits on its transmission bus: of its buses above that voltage, the one of lowest
+  voltage. A plant sits on its substation's transmission bus, on a transmission bus of its own, or on the
+  transmission bus that transformers join its bus to. An island without such lines (Rodrigues) is one bus with all
+  its plants and demand.
+- A line's rating (``s_nom``) and reactance (``x``) are the ones the network gives it where the network marks them as
+  given (``s_nom_inferred`` and ``x_inferred`` false). Otherwise they are defaults from the line's PyPSA line type,
+  chosen by the voltage the line was built for: the line's number of circuits times the rating of one circuit at the
+  line's voltage, and the type's reactance per km times the line's length, divided by its circuits. A line circuits
+  table (on Mauritius, ``ceb_line_circuits.csv``) gives each line's route, design voltage and circuits; without one,
+  each line has one circuit built for the voltage it runs at. The segments of one route fail together; without a
+  table, a route is the run of segments between two substations, transformers or junctions.
+- A transformer between two buses above that voltage has the rating and reactance the network gives it, and fails on
+  its own. A failed substation takes its transmission bus with it, and the buses that transformers join to that bus.
+  Transformers between the transmission and distribution networks are left out: each fails with its substation.
 - A supply point's demand is its share of its island's peak or average demand (``energy.demand``).
 - Demand that cannot be supplied is shed. A part of the network cut off from the rest keeps supply
   only if it has a plant of an ``island_carriers`` type (thermal, hydro): solar and wind farms
@@ -25,10 +32,10 @@ that shedding from one point to another, so the points can add up to more than t
 gives two quantities: the unmet demand at peak demand (MW), and the unmet energy per day of outage (MWh),
 which is the unmet demand at average demand over 24 hours. The per-day value is exact when whole areas
 lose supply and too low for shortfalls that occur only near peak. Each failure that leaves demand unmet
-at peak is solved again without line ratings, to give the part due to the ratings.
+at peak is solved again without the ratings of lines and transformers, to give the part due to the ratings.
 
-The power flow models lines at one voltage and no transformers, so ``transmission_lines`` stops with an error when
-the setting puts lines of the estimated distribution network, or lines of more than one voltage, into it.
+The power flow is meant for the transmission network in meshed operation, so ``transmission_lines`` stops with an
+error when the setting puts lines of the estimated distribution network into it.
 """
 
 from __future__ import annotations
@@ -59,7 +66,7 @@ SAME_POINT_M = 50.0  # the largest distance between a substation and its transmi
 TOLERANCE_MW = 1e-6
 HOURS_PER_DAY = 24
 LEVELS = ("peak", "average")
-ASSET_TYPES = ("substation", "line", "plant")
+ASSET_TYPES = ("substation", "line", "transformer", "plant")
 # The build's sources for the lines of the estimated distribution network; its anchors end in "_anchor".
 ESTIMATED_SOURCES = ("osm", "precomputed")
 
@@ -69,13 +76,16 @@ class TransmissionModel:
     """The transmission network solved for each failure.
 
     ``buses``: index bus; ``island`` and ``v_nom`` (kV). ``lines``: index line_id; ``bus0``, ``bus1``,
-    ``route``, ``v_nom`` and ``built_for_kv`` (kV), ``circuits``, ``s_nom`` (MVA), ``x`` and ``r`` (ohm).
-    ``plants``: index generator; ``bus``, ``p_nom`` (MW), ``carrier``. ``supply_points``: index supply
-    point (network bus_id); ``bus`` and ``island``.
+    ``route``, ``v_nom`` and ``built_for_kv`` (kV), ``circuits``, ``s_nom`` (MVA), ``rating_inferred`` (whether
+    ``s_nom`` is a default), ``x`` (ohm). ``transformers``: index transformer; ``bus0``, ``bus1``, ``s_nom`` (MVA),
+    ``x`` (per unit of ``s_nom``). ``plants``: index generator; ``bus``, ``p_nom`` (MW), ``carrier``.
+    ``supply_points``: index supply point (network bus_id); ``bus`` and ``island``. The linear power flow has no
+    losses, so the model has no resistances.
     """
 
     buses: pd.DataFrame
     lines: pd.DataFrame
+    transformers: pd.DataFrame
     plants: pd.DataFrame
     supply_points: pd.DataFrame
 
@@ -115,9 +125,9 @@ def transmission_lines(network: pypsa.Network, max_radial_line_voltage_kv: float
     """Return the transmission lines of ``network``, those above ``max_radial_line_voltage_kv``, with their voltage
     (``v_nom``, kV): the lines of the power flow.
 
-    The power flow models lines at one voltage and no transformers, and is meant for the meshed transmission network.
-    Raises ValueError when the setting, set below the voltage of the distribution lines, puts lines of the estimated
-    distribution network, or lines of more than one voltage, into it.
+    The power flow is meant for the transmission network in meshed operation. Raises ValueError when a line joins
+    buses of two voltages, or when the setting, set below the voltage of the distribution lines, puts lines of the
+    estimated distribution network into it.
     """
     lines = network.lines[is_transmission_line(network, max_radial_line_voltage_kv)]
     voltage0 = lines["bus0"].map(network.buses["v_nom"]).astype(float)
@@ -130,16 +140,30 @@ def transmission_lines(network: pypsa.Network, max_radial_line_voltage_kv: float
     if estimated:
         raise ValueError(
             f"{setting} puts {estimated:,} of the estimated distribution network's lines into the power flow, which "
-            "would run them meshed, with every line in service. Set it between the voltage of the distribution lines "
-            "and that of the transmission lines."
-        )
-    voltages = sorted(voltage0.unique())
-    if len(voltages) > 1:
-        raise ValueError(
-            f"lines at {' and '.join(f'{voltage:g}' for voltage in voltages)} kV are above {setting}, but the power "
-            "flow models lines at one voltage, not the transformers between voltages"
+            "would put them in meshed operation, with every line in service. Set it between the voltage of the "
+            "distribution lines and that of the transmission lines."
         )
     return lines.assign(v_nom=voltage0)
+
+
+def transmission_transformers(network: pypsa.Network, max_radial_line_voltage_kv: float) -> pd.DataFrame:
+    """Return the transformers of ``network`` between two buses above ``max_radial_line_voltage_kv``: the transformers
+    of the power flow.
+
+    Raises ValueError when one of them has no rating (``s_nom``) or no reactance (``x``): the power flow takes both
+    from the network.
+    """
+    voltage = network.buses["v_nom"].astype(float)
+    transformers = network.transformers
+    above = transformers["bus0"].map(voltage).gt(max_radial_line_voltage_kv) & transformers["bus1"].map(voltage).gt(
+        max_radial_line_voltage_kv
+    )
+    transformers = transformers[above]
+    for column, what in (("s_nom", "rating (s_nom, MVA)"), ("x", "reactance (x, per unit)")):
+        missing = sorted(transformers.index[transformers[column].astype(float).le(0)])
+        if missing:
+            raise ValueError(f"transformers of the power flow need a {what} above zero: {missing[:5]}")
+    return transformers
 
 
 def _distance_m(lon0: float, lat0: float, lon1: np.ndarray, lat1: np.ndarray) -> np.ndarray:
@@ -149,19 +173,47 @@ def _distance_m(lon0: float, lat0: float, lon1: np.ndarray, lat1: np.ndarray) ->
 
 
 def _bus_at_same_point(buses: pd.DataFrame, bus_id: str, candidates: list[str]) -> str:
-    """Return the bus of ``candidates`` at the point of ``bus_id``."""
+    """Return the bus of ``candidates`` at the point of ``bus_id``: of those within ``SAME_POINT_M``, the one of
+    lowest voltage, then the nearest."""
     distances = _distance_m(
         float(buses.at[bus_id, "x"]),
         float(buses.at[bus_id, "y"]),
         buses.loc[candidates, "x"].to_numpy(dtype=float),
         buses.loc[candidates, "y"].to_numpy(dtype=float),
     )
-    nearest = int(np.argmin(distances))
-    if distances[nearest] > SAME_POINT_M:
-        raise ValueError(
-            f"{bus_id}: no transmission bus within {SAME_POINT_M:.0f} m (nearest {distances[nearest]:.0f} m)"
-        )
-    return candidates[nearest]
+    if not (distances <= SAME_POINT_M).any():
+        raise ValueError(f"{bus_id}: no transmission bus within {SAME_POINT_M:.0f} m (nearest {distances.min():.0f} m)")
+    at_point = pd.DataFrame(
+        {"v_nom": buses.loc[candidates, "v_nom"].to_numpy(dtype=float), "distance": distances}, index=candidates
+    )
+    at_point = at_point[at_point["distance"] <= SAME_POINT_M]
+    return str(at_point.sort_values(["v_nom", "distance"], kind="stable").index[0])
+
+
+def _given(lines: pd.DataFrame, attribute: str, what: str) -> pd.Series:
+    """Return each line's ``attribute`` where the network marks it as given (``<attribute>_inferred`` false), and NaN
+    where it is to be a default.
+
+    Raises ValueError when a value marked as given is not above zero.
+    """
+    column = f"{attribute}_inferred"
+    flags = lines[column] if column in lines else pd.Series(True, index=lines.index)
+    inferred = flags.where(flags.notna(), True).astype(bool)
+    given = lines[attribute].astype(float).where(~inferred)
+    missing = sorted(lines.index[~inferred & ~given.gt(0)])
+    if missing:
+        raise ValueError(f"lines whose {column} is false need a {what} above zero: {missing[:5]}")
+    return given
+
+
+def _transmission_bus_behind(transformer_graph: nx.Graph, bus: str, transmission_buses: pd.Index) -> str | None:
+    """Return the transmission bus that transformers (the edges of ``transformer_graph``) join ``bus`` to, through the
+    fewest transformers, or None."""
+    if bus not in transformer_graph:
+        return None
+    hops = nx.single_source_shortest_path_length(transformer_graph, bus)
+    reached = sorted((count, other) for other, count in hops.items() if other in transmission_buses)
+    return reached[0][1] if reached else None
 
 
 def _routes(lines: pd.DataFrame, ends: set[str]) -> pd.Series:
@@ -191,28 +243,36 @@ def transmission_model(
     line_types: dict[int, str] | None = None,
     max_radial_line_voltage_kv: float = DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV,
 ) -> TransmissionModel:
-    """Build the transmission model from the lines of ``network`` above ``max_radial_line_voltage_kv``.
+    """Build the transmission model from the lines and transformers of ``network`` above
+    ``max_radial_line_voltage_kv``.
 
     ``supply_point_islands`` maps each supply point (a substation, or a power station on an island
     with no substation) to its island, as in ``service_weights_substations.csv``. ``line_circuits``
     (see ``read_line_circuits``) gives each line's route, design voltage and circuits; without it, each
     line has one circuit built for the voltage it runs at, and a route is the run of segments between
-    two substations or junctions. ``line_types`` maps a design voltage (kV) to the PyPSA line type of one
-    circuit.
+    two substations, transformers or junctions. ``line_types`` maps a design voltage (kV) to the PyPSA line type of
+    one circuit. A line keeps the rating and reactance the network gives it where its ``s_nom_inferred`` and
+    ``x_inferred`` columns are false.
     """
     line_types = {int(kv): name for kv, name in (line_types or DEFAULT_LINE_TYPES).items()}
+    # Where the network gives a line or transformer by its PyPSA type, as PyPSA-Earth's networks do, PyPSA works out
+    # its reactance, and a transformer's rating, from the type.
+    network.calculate_dependent_values()
     buses = network.buses
     meshed = transmission_lines(network, max_radial_line_voltage_kv)
+    transformers = transmission_transformers(network, max_radial_line_voltage_kv)
     voltage = meshed["v_nom"].to_numpy()
-    line_buses = sorted(set(meshed["bus0"]) | set(meshed["bus1"]))
-    model_buses = buses.loc[line_buses, ["region", "v_nom"]].rename(columns={"region": "island"})
+    transmission_buses = sorted(
+        set(meshed["bus0"]) | set(meshed["bus1"]) | set(transformers["bus0"]) | set(transformers["bus1"])
+    )
+    model_buses = buses.loc[transmission_buses, ["region", "v_nom"]].rename(columns={"region": "island"})
     model_buses = model_buses.astype({"island": str, "v_nom": float})
     networked = set(model_buses["island"])
 
     supply_bus = {}
     for bus_id, island in supply_point_islands.astype(str).items():
         supply_bus[bus_id] = (
-            _bus_at_same_point(buses, bus_id, line_buses) if island in networked else f"island::{island}"
+            _bus_at_same_point(buses, bus_id, transmission_buses) if island in networked else f"island::{island}"
         )
     # An island without lines is one bus, at the voltage of its supply points; with no lines on it, the
     # voltage does not enter the power flow.
@@ -223,21 +283,34 @@ def transmission_model(
     island_rows["v_nom"] = island_rows["island"].map(point_voltage)
     model_buses = pd.concat([model_buses, island_rows])
 
+    transformer_graph = nx.Graph()
+    transformer_graph.add_edges_from(
+        zip(network.transformers["bus0"].astype(str), network.transformers["bus1"].astype(str))
+    )
     plant_bus = {}
     for generator, bus in network.generators["bus"].astype(str).items():
         island = str(buses.at[bus, "region"])
         if bus in supply_bus:
             plant_bus[generator] = supply_bus[bus]
+        elif bus in model_buses.index:
+            plant_bus[generator] = bus
+        elif (behind := _transmission_bus_behind(transformer_graph, bus, model_buses.index)) is not None:
+            plant_bus[generator] = behind
         elif island not in networked:
             plant_bus[generator] = f"island::{island}"
         else:
-            raise ValueError(f"{generator}: plant on {bus}, which is not a substation")
+            raise ValueError(
+                f"{generator}: plant on {bus}, which is neither a substation nor a transmission bus, nor joined to one "
+                "by transformers"
+            )
     plants = network.generators[["p_nom", "carrier"]].assign(bus=pd.Series(plant_bus))
 
     if line_circuits is None:
+        transformer_buses = set(transformers["bus0"]) | set(transformers["bus1"])
+        ends = set(supply_bus.values()) | set(plant_bus.values()) | transformer_buses
         circuits = pd.DataFrame(
             {
-                "route": _routes(meshed, set(supply_bus.values()) | set(plant_bus.values())),
+                "route": _routes(meshed, ends),
                 "built_for_kv": voltage.round().astype(int),
                 "circuits": 1,
             },
@@ -259,6 +332,10 @@ def transmission_model(
     if no_type:
         raise ValueError(f"no line type for lines built for {no_type} kV")
     types = network.line_types.loc[circuits["built_for_kv"].astype(int).map(line_types)]
+    given_rating = _given(meshed, "s_nom", "rating (s_nom, MVA)")
+    given_reactance = _given(meshed, "x", "reactance (x, ohm)")
+    default_rating = math.sqrt(3) * voltage * types["i_nom"].to_numpy() * count
+    default_reactance = np.maximum(types["x_per_length"].to_numpy() * length / count, MIN_REACTANCE_OHM)
     lines = pd.DataFrame(
         {
             "bus0": meshed["bus0"],
@@ -267,16 +344,25 @@ def transmission_model(
             "v_nom": voltage,
             "built_for_kv": circuits["built_for_kv"].astype(int),
             "circuits": circuits["circuits"].astype(int),
-            "s_nom": math.sqrt(3) * voltage * types["i_nom"].to_numpy() * count,
-            "x": np.maximum(types["x_per_length"].to_numpy() * length / count, MIN_REACTANCE_OHM),
-            "r": types["r_per_length"].to_numpy() * length / count,
+            "s_nom": given_rating.fillna(pd.Series(default_rating, index=meshed.index)),
+            "rating_inferred": given_rating.isna(),
+            "x": given_reactance.fillna(pd.Series(default_reactance, index=meshed.index)),
         },
         index=meshed.index,
+    )
+    model_transformers = transformers[["bus0", "bus1", "s_nom", "x"]].astype(
+        {"bus0": str, "bus1": str, "s_nom": float, "x": float}
     )
     supply_points = pd.DataFrame(
         {"bus": pd.Series(supply_bus), "island": supply_point_islands.astype(str)}
     ).rename_axis("bus_id")
-    return TransmissionModel(model_buses.rename_axis("bus"), lines, plants[["bus", "p_nom", "carrier"]], supply_points)
+    return TransmissionModel(
+        model_buses.rename_axis("bus"),
+        lines,
+        model_transformers,
+        plants[["bus", "p_nom", "carrier"]],
+        supply_points,
+    )
 
 
 def island_demand(demand_levels: pd.DataFrame, level: str) -> pd.Series:
@@ -299,27 +385,34 @@ def unmet_demand(
     demand: pd.Series,
     *,
     lines: tuple[str, ...] = (),
-    bus: str | None = None,
+    transformers: tuple[str, ...] = (),
+    buses: tuple[str, ...] = (),
     plants: tuple[str, ...] = (),
-    line_ratings: bool = True,
+    ratings: bool = True,
     s_max_pu: float = 1.0,
     island_carriers: tuple[str, ...] = DEFAULT_ISLAND_CARRIERS,
 ) -> pd.Series:
-    """Return the unmet demand at each supply point (MW) with ``lines``, ``bus`` and ``plants`` failed.
+    """Return the unmet demand at each supply point (MW) with ``lines``, ``transformers``, ``buses`` and ``plants``
+    failed.
 
-    A failed bus takes its lines, plants and demand with it. Demand shed at a bus is split between its
-    supply points in proportion to their demand.
+    A failed bus takes its lines, transformers, plants and demand with it. Demand shed at a bus is split between its
+    supply points in proportion to their demand. Without ``ratings``, lines and transformers carry any flow.
     """
-    live_lines = model.lines.drop(index=list(lines))
+    failed_buses = set(buses)
+
+    def live(branches: pd.DataFrame, failed: tuple[str, ...]) -> pd.DataFrame:
+        branches = branches.drop(index=list(failed))
+        return branches[~branches["bus0"].isin(failed_buses) & ~branches["bus1"].isin(failed_buses)]
+
+    live_lines = live(model.lines, lines)
+    live_transformers = live(model.transformers, transformers)
     live_plants = model.plants.drop(index=list(plants))
-    buses = model.buses.index
-    if bus is not None:
-        live_lines = live_lines[live_lines["bus0"].ne(bus) & live_lines["bus1"].ne(bus)]
-        live_plants = live_plants[live_plants["bus"].ne(bus)]
-        buses = buses.drop(bus)
+    live_plants = live_plants[~live_plants["bus"].isin(failed_buses)]
+    buses = model.buses.index[~model.buses.index.isin(failed_buses)]
     graph = nx.Graph()
     graph.add_nodes_from(buses)
     graph.add_edges_from(zip(live_lines["bus0"], live_lines["bus1"]))
+    graph.add_edges_from(zip(live_transformers["bus0"], live_transformers["bus1"]))
     keep = []
     for part in nx.connected_components(graph):
         part_plants = live_plants[live_plants["bus"].isin(part)]
@@ -339,9 +432,20 @@ def unmet_demand(
         bus0=live_lines["bus0"].to_numpy(),
         bus1=live_lines["bus1"].to_numpy(),
         x=live_lines["x"].to_numpy(),
-        r=live_lines["r"].to_numpy(),
-        s_nom=live_lines["s_nom"].to_numpy() if line_ratings else UNLIMITED_MVA,
+        s_nom=live_lines["s_nom"].to_numpy() if ratings else UNLIMITED_MVA,
         s_max_pu=s_max_pu,
+    )
+    # A transformer's reactance is per unit of its rating, so it keeps its rating and loses its limit through
+    # s_max_pu.
+    transformer_s_nom = live_transformers["s_nom"].to_numpy()
+    network.madd(
+        "Transformer",
+        live_transformers.index,
+        bus0=live_transformers["bus0"].to_numpy(),
+        bus1=live_transformers["bus1"].to_numpy(),
+        x=live_transformers["x"].to_numpy(),
+        s_nom=transformer_s_nom,
+        s_max_pu=s_max_pu if ratings else UNLIMITED_MVA / transformer_s_nom,
     )
     network.madd(
         "Generator",
@@ -369,8 +473,8 @@ def unmet_demand(
     at_bus = demand.groupby(points["bus"]).transform("sum")
     share = (demand / at_bus.where(at_bus > 0)).fillna(0.0)
     unmet = points["bus"].map(shed).fillna(0.0) * share
-    if bus is not None:
-        unmet[points["bus"].eq(bus)] = demand[points["bus"].eq(bus)]
+    lost = points["bus"].isin(failed_buses)
+    unmet[lost] = demand[lost]
     return unmet.clip(lower=0.0).rename("unmet_mw")
 
 
@@ -380,21 +484,26 @@ def failure_assets(
     line_circuits: pd.DataFrame | None = None,
     substation_names: pd.Series | None = None,
 ) -> pd.DataFrame:
-    """Return the assets to fail in the power flow: substations, lines (one per route) and plants.
+    """Return the assets to fail in the power flow: substations, lines (one per route), transformers and plants.
 
-    Columns: ``asset_id``, ``asset_type``, ``name``, ``island``, ``lines``, ``bus`` and ``plants``. A line is
-    named by the ``ends`` column of ``line_circuits`` and a substation by ``substation_names`` (indexed by
-    asset_id); without them, by their ids.
+    Columns: ``asset_id``, ``asset_type``, ``name``, ``island``, and what each failure takes out: ``lines``,
+    ``transformers``, ``buses`` and ``plants``. A substation takes out its transmission bus and the buses that
+    transformers join to it. A line is named by the ``ends`` column of ``line_circuits``, a substation by
+    ``substation_names`` (indexed by asset_id) and a transformer by the network's ``name`` column; without them, by
+    their ids.
     """
     names = substation_names if substation_names is not None else pd.Series(dtype=str)
     line_circuits = line_circuits if line_circuits is not None else pd.DataFrame()
     kind = network.buses["kind"].astype(str)
-    takes_out_nothing = {"lines": (), "bus": None, "plants": ()}  # what else a failure takes out; set per type below
+    takes_out_nothing = {"lines": (), "transformers": (), "buses": (), "plants": ()}  # set per type below
+    joined = nx.Graph()
+    joined.add_edges_from(zip(model.transformers["bus0"], model.transformers["bus1"]))
     rows = []
     for bus_id, point in model.supply_points.iterrows():
         if kind.get(bus_id) == "substation":
             asset_id = str(network.buses.at[bus_id, "asset_id"])
             name = names.get(asset_id, asset_id)
+            buses = nx.node_connected_component(joined, point["bus"]) if point["bus"] in joined else {point["bus"]}
             rows.append(
                 {
                     **takes_out_nothing,
@@ -402,7 +511,7 @@ def failure_assets(
                     "asset_type": "substation",
                     "name": name,
                     "island": point["island"],
-                    "bus": point["bus"],
+                    "buses": tuple(sorted(buses)),
                 }
             )
     ends = line_circuits["ends"] if "ends" in line_circuits else pd.Series(dtype=str)
@@ -420,6 +529,19 @@ def failure_assets(
                 "lines": tuple(block.index),
             }
         )
+    transformer_names = network.transformers["name"] if "name" in network.transformers else pd.Series(dtype=str)
+    for transformer, row in model.transformers.iterrows():
+        name = transformer_names.get(transformer)
+        rows.append(
+            {
+                **takes_out_nothing,
+                "asset_id": transformer,
+                "asset_type": "transformer",
+                "name": str(name) if pd.notna(name) and str(name) else transformer,
+                "island": model.buses.at[row["bus0"], "island"],
+                "transformers": (transformer,),
+            }
+        )
     for plant, row in model.plants.iterrows():
         island = model.buses.at[row["bus"], "island"]
         rows.append(
@@ -432,12 +554,12 @@ def failure_assets(
                 "plants": (plant,),
             }
         )
-    columns = ["asset_id", "asset_type", "name", "island", "lines", "bus", "plants"]
+    columns = ["asset_id", "asset_type", "name", "island", "lines", "transformers", "buses", "plants"]
     return pd.DataFrame(rows, columns=columns)
 
 
 def _failures(
-    model: TransmissionModel, assets: pd.DataFrame, demand: pd.Series, settings: dict, *, line_ratings: bool = True
+    model: TransmissionModel, assets: pd.DataFrame, demand: pd.Series, settings: dict, *, ratings: bool = True
 ) -> tuple[pd.DataFrame, pd.Series, pd.Series]:
     """Return the unmet demand (MW) of each failure, at each supply point (rows: failures, columns: supply points) and
     in total, and the unmet demand at each supply point with nothing failed.
@@ -445,11 +567,16 @@ def _failures(
     A failure's total is the rise in the network's total unmet demand, and its value at a supply point the rise at
     that point.
     """
-    nothing_failed = unmet_demand(model, demand, line_ratings=line_ratings, **settings)
+    nothing_failed = unmet_demand(model, demand, ratings=ratings, **settings)
     at_points, totals = {}, {}
     for asset in assets.itertuples(index=False):
-        failure = {"lines": asset.lines, "bus": asset.bus, "plants": asset.plants}
-        unmet = unmet_demand(model, demand, **failure, line_ratings=line_ratings, **settings)
+        failure = {
+            "lines": asset.lines,
+            "transformers": asset.transformers,
+            "buses": asset.buses,
+            "plants": asset.plants,
+        }
+        unmet = unmet_demand(model, demand, **failure, ratings=ratings, **settings)
         at_points[asset.asset_id] = (unmet - nothing_failed).clip(lower=0.0)
         totals[asset.asset_id] = max(0.0, float(unmet.sum() - nothing_failed.sum()))
     return pd.DataFrame(at_points).T, pd.Series(totals, dtype=float), nothing_failed
@@ -488,17 +615,18 @@ def power_flow_failures(
     """Fail each asset of the power flow at peak and at average demand (MW per supply point).
 
     Returns one row per asset with ``unmet_mwh_per_day`` (the unmet demand at average demand over 24 hours),
-    ``unmet_peak_mw`` and ``line_limits_peak_mw`` (the part of ``unmet_peak_mw`` due to line ratings); the two
-    unmet quantities by asset and substation area (``area_bus_id``), where either is above zero; and the unmet
-    demand at each supply point with nothing failed, by level (MW). When demand is unmet with nothing failed, an
-    asset's areas can add up to more than its total, since a failure can move the shortfall from one area to another.
+    ``unmet_peak_mw`` and ``line_limits_peak_mw`` (the part of ``unmet_peak_mw`` due to the ratings of lines and
+    transformers); the two unmet quantities by asset and substation area (``area_bus_id``), where either is above
+    zero; and the unmet demand at each supply point with nothing failed, by level (MW). When demand is unmet with
+    nothing failed, an asset's areas can add up to more than its total, since a failure can move the shortfall from
+    one area to another.
     """
     settings = {"s_max_pu": s_max_pu, "island_carriers": island_carriers}
     at_peak, peak_totals, nothing_failed_peak = _failures(model, assets, peak, settings)
     at_average, average_totals, nothing_failed_average = _failures(model, assets, average, settings)
-    # The part due to line ratings: each failure that leaves demand unmet at peak, solved again without ratings.
+    # The part due to the ratings: each failure that leaves demand unmet at peak, solved again without ratings.
     leaving_unmet = assets[assets["asset_id"].map(peak_totals).gt(TOLERANCE_MW)]
-    _, unrated_totals, _ = _failures(model, leaving_unmet, peak, settings, line_ratings=False)
+    _, unrated_totals, _ = _failures(model, leaving_unmet, peak, settings, ratings=False)
 
     summary = assets[["asset_id", "asset_type", "name", "island"]].copy()
     summary["lines"] = assets["lines"].map(" ".join)
@@ -573,7 +701,7 @@ def build_criticality(
     )
     summary.round(3).to_csv(outputs.criticality, index=False)
     by_area.round(3).to_csv(outputs.by_area, index=False)
-    ratings = model.lines[["route", "built_for_kv", "circuits", "v_nom", "s_nom"]].rename(
+    ratings = model.lines[["route", "built_for_kv", "circuits", "v_nom", "s_nom", "rating_inferred"]].rename(
         columns={"route": "asset_id", "v_nom": "voltage_kv", "s_nom": "rating_mva"}
     )
     ratings.rename_axis("line_id").round(3).to_csv(outputs.line_ratings)
@@ -592,7 +720,12 @@ def build_criticality(
             "unmet_mwh_per_day": round(HOURS_PER_DAY * float(nothing_failed["average"].sum()), 3),
             "unmet_peak_mw": round(float(nothing_failed["peak"].sum()), 3),
         },
-        "power_flow": {"buses": len(model.buses), "lines": len(model.lines), "failures": len(assets)},
+        "power_flow": {
+            "buses": len(model.buses),
+            "lines": len(model.lines),
+            "transformers": len(model.transformers),
+            "failures": len(assets),
+        },
         "assets": summary["asset_type"].value_counts().to_dict(),
         "warnings": warnings,
     }

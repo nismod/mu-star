@@ -158,7 +158,7 @@ def test_demand_cut_off_from_thermal_and_hydro_plants_is_unmet():
     with_solar = unmet_demand(model, demand, lines=("ceb_bc",), island_carriers=("thermal", "solar"))
     assert with_solar["bus::SUB_C"] == pytest.approx(20.0)
     # Losing B also cuts off C.
-    assert unmet_demand(model, demand, bus="hv::B").sum() == pytest.approx(50.0)
+    assert unmet_demand(model, demand, buses=("hv::B",)).sum() == pytest.approx(50.0)
     # Losing the only thermal plant leaves Mauritius with the solar farm alone.
     assert unmet_demand(model, demand, plants=("thermal_a",)).sum() == pytest.approx(60.0)
     # Rodrigues has 6 MW left for 8 MW, shared between its two areas.
@@ -261,12 +261,21 @@ def test_build_criticality_writes_the_tables(tmp_path):
     metadata = json.loads(outputs.metadata.read_text())
     assert metadata["unmet_with_nothing_failed"] == {"unmet_mwh_per_day": 0.0, "unmet_peak_mw": 0.0}
     assert metadata["max_radial_line_voltage_kv"] == 35.0
-    assert metadata["power_flow"] == {"buses": 4, "lines": 2, "failures": 9}
+    assert metadata["power_flow"] == {"buses": 4, "lines": 2, "transformers": 0, "failures": 9}
     assert metadata["warnings"] == []
     assert len(read_line_circuits(tmp_path / "circuits.csv")) == 2
     ratings = pd.read_csv(outputs.line_ratings)
-    assert list(ratings.columns) == ["line_id", "asset_id", "built_for_kv", "circuits", "voltage_kv", "rating_mva"]
+    assert list(ratings.columns) == [
+        "line_id",
+        "asset_id",
+        "built_for_kv",
+        "circuits",
+        "voltage_kv",
+        "rating_mva",
+        "rating_inferred",
+    ]
     assert ratings["asset_id"].tolist() == ["R1", "R2"]
+    assert ratings["rating_inferred"].tolist() == [True, True]
 
 
 def test_transmission_lines_stop_when_the_setting_takes_in_distribution_lines():
@@ -277,7 +286,105 @@ def test_transmission_lines_stop_when_the_setting_takes_in_distribution_lines():
     # Below 11 kV the road line would enter the power flow.
     with pytest.raises(ValueError, match="puts 1 of the estimated distribution network's lines into the power flow"):
         transmission_lines(network, 10.0)
-    # So would lines at two voltages, which only transformers join.
-    network.lines.loc["road_ab", "source"] = "provided_transmission"
-    with pytest.raises(ValueError, match="lines at 11 and 66 kV are above"):
-        transmission_lines(network, 10.0)
+
+
+def test_model_keeps_the_ratings_and_reactances_the_network_gives():
+    network = _network()
+    network.lines["s_nom_inferred"] = [False, True, True]  # ceb_ab, ceb_bc, road_ab
+    network.lines["x_inferred"] = [False, True, True]
+
+    model = transmission_model(network, ISLANDS, line_circuits=_circuits())
+
+    assert model.lines.at["ceb_ab", "s_nom"] == pytest.approx(50.0)
+    assert model.lines.at["ceb_bc", "s_nom"] == pytest.approx(math.sqrt(3) * 66 * 0.47)  # the default
+    assert model.lines["rating_inferred"].to_dict() == {"ceb_ab": False, "ceb_bc": True}
+    assert model.lines["x"].to_dict() == pytest.approx({"ceb_ab": 1.0, "ceb_bc": 0.41 * 10})  # given, default
+    # A line given by its PyPSA type, as in PyPSA-Earth's networks, takes the type's reactance.
+    network.lines.loc["ceb_ab", ["type", "x"]] = ["243-AL1/39-ST1A 110.0", 0.0]
+    model = transmission_model(network, ISLANDS, line_circuits=_circuits())
+    assert model.lines.at["ceb_ab", "x"] == pytest.approx(0.39 * 10)
+    network.lines.loc["ceb_ab", "s_nom"] = 0.0
+    with pytest.raises(ValueError, match="need a rating \\(s_nom, MVA\\) above zero: \\['ceb_ab'\\]"):
+        transmission_model(network, ISLANDS, line_circuits=_circuits())
+
+
+def _two_voltage_network():
+    """``_network`` with its thermal plant at a 132 kV power station, joined to substation A by a 132 kV line and a
+    132/66 kV transformer at A, and a second thermal plant behind its own step-up transformer at the power station."""
+    network = _network()
+    buses = pd.DataFrame(
+        {
+            "x": [57.0, 56.9, 56.9],
+            "y": [-20.0, -20.0, -20.0],
+            "v_nom": [132.0, 132.0, 11.0],
+            "region": ["mauritius"] * 3,
+            "kind": ["transformer", "generator", "generator"],
+            "asset_id": ["", "PS", "PS2"],
+        },
+        index=["hv132::A", "hv132::PS", "gen::PS2"],
+    )
+    network.import_components_from_dataframe(buses, "Bus")
+    line = pd.DataFrame(
+        {
+            "bus0": ["hv132::PS"],
+            "bus1": ["hv132::A"],
+            "length": [10.0],
+            "x": [1.0],
+            "source": ["provided_transmission"],
+        },
+        index=["ceb_ps_a"],
+    )
+    network.import_components_from_dataframe(line, "Line")
+    transformers = pd.DataFrame(
+        {
+            "bus0": ["hv132::A", "gen::PS2"],
+            "bus1": ["hv::A", "hv132::PS"],
+            "s_nom": [100.0, 50.0],
+            "x": [0.1, 0.1],
+            "name": ["A 132/66 kV", "PS2 step-up"],
+        },
+        index=["tx_a", "tx_ps2"],
+    )
+    network.import_components_from_dataframe(transformers, "Transformer")
+    network.generators.loc["thermal_a", "bus"] = "hv132::PS"
+    plant = pd.DataFrame({"bus": ["gen::PS2"], "p_nom": [20.0], "carrier": ["thermal"]}, index=["thermal_ps2"])
+    network.import_components_from_dataframe(plant, "Generator")
+    return network
+
+
+def test_power_flow_joins_voltages_through_transformers():
+    network = _two_voltage_network()
+
+    model = transmission_model(network, ISLANDS)
+
+    assert sorted(model.lines.index) == ["ceb_ab", "ceb_bc", "ceb_ps_a"]
+    assert list(model.transformers.index) == ["tx_a"]  # the step-up transformer has a side below the setting
+    assert model.supply_points.at["bus::SUB_A", "bus"] == "hv::A"  # the lower of A's two voltages
+    assert model.plants.loc[["thermal_a", "thermal_ps2"], "bus"].tolist() == ["hv132::PS", "hv132::PS"]
+    demand = _demand()
+    assert unmet_demand(model, demand).sum() == pytest.approx(0.0)
+    # Without the transformer, A, B and C keep only the solar farm, which cannot run alone.
+    assert unmet_demand(model, demand, transformers=("tx_a",)).sum() == pytest.approx(60.0)
+
+    assets = failure_assets(model, network).set_index("asset_id")
+    assert assets.at["tx_a", "asset_type"] == "transformer"
+    assert assets.at["tx_a", "name"] == "A 132/66 kV"
+    assert assets.at["SUB_A", "buses"] == ("hv132::A", "hv::A")
+    # Losing substation A takes both of its buses, so B and C are cut off too.
+    assert unmet_demand(model, demand, buses=assets.at["SUB_A", "buses"]).sum() == pytest.approx(60.0)
+    checked = assets.loc[["tx_a", "thermal_a"]].reset_index()
+    summary, _, _ = power_flow_failures(model, checked, demand, demand)
+    assert summary.set_index("asset_id")["unmet_peak_mw"].to_dict() == pytest.approx({"tx_a": 60.0, "thermal_a": 30.0})
+
+
+def test_power_flow_needs_the_rating_and_reactance_of_its_transformers():
+    network = _two_voltage_network()
+    # A transformer given by its PyPSA type takes the type's rating and reactance.
+    network.transformers.loc["tx_a", ["type", "s_nom", "x"]] = ["63 MVA 110/10 kV", 0.0, 0.0]
+    assert transmission_model(network, ISLANDS).transformers.at["tx_a", "s_nom"] == pytest.approx(63.0)
+    network.transformers.loc["tx_a", ["type", "s_nom"]] = ["", 0.0]
+    with pytest.raises(ValueError, match="need a rating \\(s_nom, MVA\\) above zero: \\['tx_a'\\]"):
+        transmission_model(network, ISLANDS)
+    network.lines.loc["ceb_ps_a", "bus1"] = "hv::A"  # a 132 kV line ending on a 66 kV bus
+    with pytest.raises(ValueError, match="joins buses of different voltages"):
+        transmission_model(network, ISLANDS)
