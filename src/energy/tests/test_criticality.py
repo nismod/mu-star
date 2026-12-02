@@ -8,6 +8,7 @@ import pytest
 from energy.criticality import (
     build_criticality,
     demand_by_supply_point,
+    estimated_run_hours,
     failure_assets,
     power_flow_failures,
     read_line_circuits,
@@ -286,6 +287,14 @@ def test_transmission_lines_stop_when_the_setting_takes_in_distribution_lines():
     # Below 11 kV the road line would enter the power flow.
     with pytest.raises(ValueError, match="puts 1 of the estimated distribution network's lines into the power flow"):
         transmission_lines(network, 10.0)
+
+
+def test_run_time_estimate_grows_with_the_network():
+    # Mauritius: 59 buses and 85 failures, well under an hour; a network of 10,000 buses with 20,000 components
+    # would take thousands of hours.
+    assert estimated_run_hours(59, 85) < 0.01
+    assert estimated_run_hours(10_000, 20_000) == pytest.approx(2 * 20_001 * 4.0 * 10**1.9 / 3600)
+    assert estimated_run_hours(10_000, 20_000) > 1_000
 
 
 def test_model_keeps_the_ratings_and_reactances_the_network_gives():

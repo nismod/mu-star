@@ -108,6 +108,10 @@ therefore stops with an error, before it builds the model, when lines of the
 estimated distribution network would enter the power flow. It warns when no
 line is above the setting, and `metadata.json` keeps the warning.
 
+The rule also warns, before it starts, when the power flow would take more
+than an hour on one core, as estimated from its numbers of buses and failures
+(`estimated_run_hours` in `src/energy/criticality.py`).
+
 A failed substation takes its buses out of the network, at every voltage,
 with the lines, transformers and plants connected to them, so the demand of
 its whole area is unmet. A transformer between two voltages of the power flow

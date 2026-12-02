@@ -69,6 +69,11 @@ LEVELS = ("peak", "average")
 ASSET_TYPES = ("substation", "line", "transformer", "plant")
 # The build's sources for the lines of the estimated distribution network; its anchors end in "_anchor".
 ESTIMATED_SOURCES = ("osm", "precomputed")
+# Time of one solve of the power flow on one core of an Apple M1 Max laptop, timed on made-up meshed networks: 4 s
+# at 1,000 buses, 23 s at 3,000 and 6 minutes at 10,000, so about the 1.9th power of the number of buses.
+SECONDS_PER_SOLVE_AT_1000_BUSES = 4.0
+SOLVE_TIME_EXPONENT = 1.9
+RUN_TIME_WARNING_HOURS = 1.0
 
 
 @dataclass(frozen=True)
@@ -365,6 +370,13 @@ def transmission_model(
     )
 
 
+def estimated_run_hours(buses: int, failures: int) -> float:
+    """Return a rough estimate of the hours the power flow takes on one core: two solves, at peak and at average
+    demand, for each failure and for the network with nothing failed."""
+    seconds_per_solve = SECONDS_PER_SOLVE_AT_1000_BUSES * (buses / 1000) ** SOLVE_TIME_EXPONENT
+    return 2 * (failures + 1) * seconds_per_solve / 3600
+
+
 def island_demand(demand_levels: pd.DataFrame, level: str) -> pd.Series:
     """Return each island's ``level`` demand (MW), from ``demand_levels.csv``."""
     return demand_levels[demand_levels["level"].eq(level)].set_index("island")["demand_mw"].astype(float)
@@ -658,7 +670,8 @@ def build_criticality(
 
     ``line_circuits_path`` and ``substation_names_path`` are optional (see ``transmission_model`` and
     ``failure_assets``); the names table has columns ``substation`` (asset_id) and ``name``. A setting that leaves the
-    power flow with no lines is logged as a warning and kept in ``metadata.json``.
+    power flow with no lines, and a power flow estimated to take more than ``RUN_TIME_WARNING_HOURS`` on one core, are
+    logged as warnings and kept in ``metadata.json``.
     """
     line_types = line_types or DEFAULT_LINE_TYPES
     island_carriers = tuple(island_carriers)
@@ -686,6 +699,13 @@ def build_criticality(
         )
         logger.warning(warnings[-1])
     assets = failure_assets(model, network, line_circuits, names)
+    hours = estimated_run_hours(len(model.buses), len(assets))
+    if hours > RUN_TIME_WARNING_HOURS:
+        warnings.append(
+            f"The power flow has {len(model.buses):,} buses and {len(assets):,} components to fail: about "
+            f"{hours:,.0f} hours on one core."
+        )
+        logger.warning(warnings[-1])
     demand = {level: demand_by_supply_point(weights, levels, level) for level in LEVELS}
     summary, by_area, nothing_failed = power_flow_failures(
         model, assets, demand["peak"], demand["average"], s_max_pu=s_max_pu, island_carriers=island_carriers
