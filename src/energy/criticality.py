@@ -66,7 +66,7 @@ SAME_POINT_M = 50.0  # the largest distance between a substation and its transmi
 TOLERANCE_MW = 1e-6
 HOURS_PER_DAY = 24
 LEVELS = ("peak", "average")
-ASSET_TYPES = ("substation", "line", "transformer", "plant")
+ASSET_TYPES = ("substation", "line", "transmission_transformer", "plant")
 # The build's sources for the lines of the estimated distribution network; its anchors end in "_anchor".
 ESTIMATED_SOURCES = ("osm", "precomputed")
 # Time of one solve of the power flow on one core of an Apple M1 Max laptop, timed on made-up meshed networks: 4 s
@@ -81,7 +81,7 @@ class TransmissionModel:
     """The transmission network solved for each failure.
 
     ``buses``: index bus; ``island`` and ``v_nom`` (kV). ``lines``: index line_id; ``bus0``, ``bus1``,
-    ``route``, ``v_nom`` and ``built_for_kv`` (kV), ``circuits``, ``s_nom`` (MVA), ``rating_inferred`` (whether
+    ``route``, ``v_nom`` and ``design_voltage_kv`` (kV), ``circuits``, ``s_nom`` (MVA), ``inferred_rating`` (whether
     ``s_nom`` is a default), ``x`` (ohm). ``transformers``: index transformer; ``bus0``, ``bus1``, ``s_nom`` (MVA),
     ``x`` (per unit of ``s_nom``). ``plants``: index generator; ``bus``, ``p_nom`` (MW), ``carrier``.
     ``supply_points``: index supply point (network bus_id); ``bus`` and ``island``. The linear power flow has no
@@ -104,12 +104,12 @@ class CriticalityOutputs:
 
 
 def read_line_circuits(path: Path) -> pd.DataFrame:
-    """Read a line circuits table: ``line_id``, ``route``, ``built_for_kv`` and ``circuits``, indexed by line_id.
+    """Read a line circuits table: ``line_id``, ``route``, ``design_voltage_kv`` and ``circuits``, indexed by line_id.
 
     An optional ``ends`` column names each route.
     """
     table = pd.read_csv(path, comment="#")
-    missing = {"line_id", "route", "built_for_kv", "circuits"} - set(table.columns)
+    missing = {"line_id", "route", "design_voltage_kv", "circuits"} - set(table.columns)
     if missing:
         raise ValueError(f"{path}: missing columns {sorted(missing)}")
     if table["line_id"].duplicated().any():
@@ -316,7 +316,7 @@ def transmission_model(
         circuits = pd.DataFrame(
             {
                 "route": _routes(meshed, ends),
-                "built_for_kv": voltage.round().astype(int),
+                "design_voltage_kv": voltage.round().astype(int),
                 "circuits": 1,
             },
             index=meshed.index,
@@ -333,10 +333,10 @@ def transmission_model(
     if (count < 1).any():
         raise ValueError("every transmission line needs at least one circuit")
     length = meshed["length"].astype(float).to_numpy()
-    no_type = sorted(set(circuits["built_for_kv"].astype(int)) - set(line_types))
+    no_type = sorted(set(circuits["design_voltage_kv"].astype(int)) - set(line_types))
     if no_type:
         raise ValueError(f"no line type for lines built for {no_type} kV")
-    types = network.line_types.loc[circuits["built_for_kv"].astype(int).map(line_types)]
+    types = network.line_types.loc[circuits["design_voltage_kv"].astype(int).map(line_types)]
     given_rating = _given(meshed, "s_nom", "rating (s_nom, MVA)")
     given_reactance = _given(meshed, "x", "reactance (x, ohm)")
     default_rating = math.sqrt(3) * voltage * types["i_nom"].to_numpy() * count
@@ -347,10 +347,10 @@ def transmission_model(
             "bus1": meshed["bus1"],
             "route": circuits["route"].astype(str),
             "v_nom": voltage,
-            "built_for_kv": circuits["built_for_kv"].astype(int),
+            "design_voltage_kv": circuits["design_voltage_kv"].astype(int),
             "circuits": circuits["circuits"].astype(int),
             "s_nom": given_rating.fillna(pd.Series(default_rating, index=meshed.index)),
-            "rating_inferred": given_rating.isna(),
+            "inferred_rating": given_rating.isna(),
             "x": given_reactance.fillna(pd.Series(default_reactance, index=meshed.index)),
         },
         index=meshed.index,
@@ -548,7 +548,7 @@ def failure_assets(
             {
                 **takes_out_nothing,
                 "asset_id": transformer,
-                "asset_type": "transformer",
+                "asset_type": "transmission_transformer",
                 "name": str(name) if pd.notna(name) and str(name) else transformer,
                 "island": model.buses.at[row["bus0"], "island"],
                 "transformers": (transformer,),
@@ -721,8 +721,8 @@ def build_criticality(
     )
     summary.round(3).to_csv(outputs.criticality, index=False)
     by_area.round(3).to_csv(outputs.by_area, index=False)
-    ratings = model.lines[["route", "built_for_kv", "circuits", "v_nom", "s_nom", "rating_inferred"]].rename(
-        columns={"route": "asset_id", "v_nom": "voltage_kv", "s_nom": "rating_mva"}
+    ratings = model.lines[["route", "design_voltage_kv", "circuits", "v_nom", "s_nom", "inferred_rating"]].rename(
+        columns={"route": "asset_id", "v_nom": "nominal_voltage_kv", "s_nom": "rating_mva"}
     )
     ratings.rename_axis("line_id").round(3).to_csv(outputs.line_ratings)
     metadata = {

@@ -69,7 +69,7 @@ def _network():
 
 def _circuits():
     return pd.DataFrame(
-        {"route": ["R1", "R2"], "ends": ["A - B", "B - C"], "built_for_kv": [66, 66], "circuits": [1, 1]},
+        {"route": ["R1", "R2"], "ends": ["A - B", "B - C"], "design_voltage_kv": [66, 66], "circuits": [1, 1]},
         index=pd.Index(["ceb_ab", "ceb_bc"], name="line_id"),
     )
 
@@ -269,14 +269,14 @@ def test_build_criticality_writes_the_tables(tmp_path):
     assert list(ratings.columns) == [
         "line_id",
         "asset_id",
-        "built_for_kv",
+        "design_voltage_kv",
         "circuits",
-        "voltage_kv",
+        "nominal_voltage_kv",
         "rating_mva",
-        "rating_inferred",
+        "inferred_rating",
     ]
     assert ratings["asset_id"].tolist() == ["R1", "R2"]
-    assert ratings["rating_inferred"].tolist() == [True, True]
+    assert ratings["inferred_rating"].tolist() == [True, True]
 
 
 def test_transmission_lines_stop_when_the_setting_takes_in_distribution_lines():
@@ -306,7 +306,7 @@ def test_model_keeps_the_ratings_and_reactances_the_network_gives():
 
     assert model.lines.at["ceb_ab", "s_nom"] == pytest.approx(50.0)
     assert model.lines.at["ceb_bc", "s_nom"] == pytest.approx(math.sqrt(3) * 66 * 0.47)  # the default
-    assert model.lines["rating_inferred"].to_dict() == {"ceb_ab": False, "ceb_bc": True}
+    assert model.lines["inferred_rating"].to_dict() == {"ceb_ab": False, "ceb_bc": True}
     assert model.lines["x"].to_dict() == pytest.approx({"ceb_ab": 1.0, "ceb_bc": 0.41 * 10})  # given, default
     # A line given by its PyPSA type, as in PyPSA-Earth's networks, takes the type's reactance.
     network.lines.loc["ceb_ab", ["type", "x"]] = ["243-AL1/39-ST1A 110.0", 0.0]
@@ -376,7 +376,7 @@ def test_power_flow_joins_voltages_through_transformers():
     assert unmet_demand(model, demand, transformers=("tx_a",)).sum() == pytest.approx(60.0)
 
     assets = failure_assets(model, network).set_index("asset_id")
-    assert assets.at["tx_a", "asset_type"] == "transformer"
+    assert assets.at["tx_a", "asset_type"] == "transmission_transformer"
     assert assets.at["tx_a", "name"] == "A 132/66 kV"
     assert assets.at["SUB_A", "buses"] == ("hv132::A", "hv::A")
     # Losing substation A takes both of its buses, so B and C are cut off too.

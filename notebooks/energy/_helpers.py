@@ -973,15 +973,15 @@ def plot_line_ratings(*, clip=None, ax=None, figsize=(9, 11)):
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
     _draw(_clip(edges[edges["source"].eq("osm")], clip), ax, color=_CONTEXT, linewidth=0.2, zorder=1)
-    voltages = sorted(lines["built_for_kv"].unique())
+    voltages = sorted(lines["design_voltage_kv"].unique())
     if len(voltages) > len(_CLASS_COLOURS):
         raise ValueError(f"{len(voltages)} design voltages; colours for {len(_CLASS_COLOURS)} only")
     colour_of = dict(zip(voltages, _CLASS_COLOURS))
-    for (kv, count, rating), block in lines.groupby(["built_for_kv", "circuits", "rating_mva"], sort=True):
+    for (kv, count, rating), block in lines.groupby(["design_voltage_kv", "circuits", "rating_mva"], sort=True):
         circuit_word = "circuit" if count == 1 else "circuits"
         label = f"{kv:g} kV, {count:g} {circuit_word}: {rating:.0f} MVA, {block['length_km'].sum():.0f} km"
         _draw(block, ax, color=colour_of[kv], linewidth=1.2 * count, label=label, zorder=2)
-    running = "/".join(f"{kv:g}" for kv in sorted(lines["voltage_kv"].unique()))
+    running = "/".join(f"{kv:g}" for kv in sorted(lines["nominal_voltage_kv"].unique()))
     title = f"Design voltage, circuits: rating at {running} kV, length"
     ax.legend(loc="upper left", frameon=False, title=title, alignment="left")
     ax.set_axis_off()

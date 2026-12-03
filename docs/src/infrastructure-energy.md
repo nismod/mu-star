@@ -298,7 +298,7 @@ failure with the current ratings.
     can add up to more than its value in `criticality.csv`;
   - `line_ratings.csv`: the rating of each transmission line segment, with
     its line (`asset_id`), the voltage it was built for, its circuits, the
-    voltage it runs at, and `rating_inferred`, true where the rating is a
+    voltage it runs at, and `inferred_rating`, true where the rating is a
     default rather than the network's own;
   - `metadata.json`: the inputs and settings, the unmet demand with nothing
     failed, counts of components, and any warning about
