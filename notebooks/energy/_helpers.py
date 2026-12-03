@@ -35,10 +35,9 @@ Criticality (``02_criticality.ipynb``):
 - ``CRITICALITY_NETWORK``: the network set by ``criticality.network`` in the energy config, with the region added
   (inferred-provided-<region> by default).
 - ``CRITICALITY_DIR``: its results, <data>/results/energy/<date>-results/criticality/<network>.
-- ``MAX_RADIAL_LINE_VOLTAGE_KV``: lines above it are transmission lines, the rest distribution lines.
-- ``load_criticality()``: ``(summary, by_area)``, the two tables of ``build_energy_criticality``: one row per
-  component, substations, transmission lines and plants by power flow and distribution lines by connectivity
-  (``method``).
+- ``load_criticality()``: ``(summary, by_area)``, ``criticality.csv`` and ``criticality_by_area.csv``: one row per
+  component in ``summary``, the components of the power flow (substations, transmission lines, transformers and
+  plants) by power flow and the distribution lines by connectivity (``method``).
 - ``demand_levels()``: each island's peak and average demand, with its source.
 - ``area_demand()``: each substation area's share of its island's demand, and its demand in MW.
 - ``unmet_by_cause(summary, by_area)``: the unmet demand when each component of the power flow fails, per day and
@@ -47,14 +46,15 @@ Criticality (``02_criticality.ipynb``):
   power flow, with names.
 - ``failures_by_island(summary)``: each island's peak demand and plant capacity, and the number of components
   failed and of failures leaving demand unmet, by type.
-- ``plot_criticality_map(summary, quantity)``: transmission lines, substations and plants, coloured by the unmet
-  demand when each fails, in one of ``QUANTITIES``.
+- ``plot_transmission_criticality(summary, quantity)``: transmission lines, substations and plants, coloured by the
+  unmet demand when each fails, in one of ``QUANTITIES``.
 - ``plot_failure(asset_id)``: the distribution network left without supply when one component of the power flow
   fails.
 - ``plot_line_ratings()``: the transmission line ratings the analysis used, by design voltage and number of
   circuits.
 - ``distribution_line_counts(summary)``: each island's distribution lines and how many leave demand unmet.
-- ``largest_distribution_failures(summary, by_area)``: the distribution lines that leave the most unmet.
+- ``largest_distribution_failures(summary, by_area)``: the distribution lines whose failure leaves the most
+  demand unmet.
 - ``plot_distribution_criticality(summary, quantity)``: the distribution lines, coloured by the unmet demand when
   each fails, in one of ``QUANTITIES``.
 """
@@ -570,32 +570,31 @@ def explore_network(name, *, roads=True, clip=None, map_style="open-street-map")
 
 CRITICALITY_NETWORK = f"{_setting('criticality', 'network', default='inferred-provided')}-{REGION_SLUG}"
 CRITICALITY_DIR = energy_paths.results_energy_dir(DATA_ROOT) / "criticality" / CRITICALITY_NETWORK
-MAX_RADIAL_LINE_VOLTAGE_KV = float(_setting("criticality", "max_radial_line_voltage_kv", default=35))
 RUN_CRITICALITY = "snakemake -c1 build_energy_criticality"
 DEMAND_DIR = energy_paths.processed_energy_dir(DATA_ROOT) / "demand" / CRITICALITY_NETWORK
 
 # Colours: a blue scale for amounts, greys for context and for assets whose failure leaves no demand unmet,
 # red for the failed asset.
 _SCALE = LinearSegmentedColormap.from_list("unmet", ["#86b6ef", "#3987e5", "#1c5cab", "#0d366b"])
-_CONTEXT, _NO_LOSS, _TEXT, _FAILED = "#dddbd5", "#a3a29c", "#52514e", "#d03b3b"
-_CLASS_COLOURS = ("#2a78d6", "#eb6834", "#1baf7a")  # one per design voltage
+_CONTEXT, _NO_UNMET, _TEXT, _FAILED = "#dddbd5", "#a3a29c", "#52514e", "#d03b3b"
+_DESIGN_VOLTAGE_COLOURS = ("#2a78d6", "#eb6834", "#1baf7a")
 _HALO = [patheffects.withStroke(linewidth=3, foreground="white")]  # keeps labels readable over lines
 
 
 def load_criticality() -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return ``(summary, by_area)``: ``criticality.csv``, one row per component, and ``criticality_by_area.csv``.
 
-    ``method`` in ``summary`` is ``power_flow`` for substations, transmission lines and plants and ``connectivity``
-    for distribution lines.
+    ``method`` in ``summary`` is ``power_flow`` for substations, transmission lines, transformers and plants and
+    ``connectivity`` for distribution lines.
     """
     summary = pd.read_csv(CRITICALITY_DIR / "criticality.csv", dtype={"asset_id": str, "name": str})
-    summary["lines"] = summary["lines"].fillna("")
+    summary["line_ids"] = summary["line_ids"].fillna("")
     return summary, pd.read_csv(CRITICALITY_DIR / "criticality_by_area.csv", dtype={"asset_id": str})
 
 
 def power_flow_components(summary: pd.DataFrame, by_area: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return the rows of ``summary`` and ``by_area`` for the components of the power flow: substations,
-    transmission lines and plants."""
+    transmission lines, transformers and plants."""
     components = summary[summary["method"].eq("power_flow")]
     return components, by_area[by_area["asset_id"].isin(components["asset_id"])]
 
@@ -612,10 +611,12 @@ def _node_areas() -> pd.Series:
 
 
 def _route_of_line(summary: pd.DataFrame) -> dict[str, str]:
-    """Return the line asset (route) of each transmission line segment."""
-    lines = summary[summary["asset_type"].eq("line")]
+    """Return the transmission line (route) of each line segment of the power flow, by line_id."""
+    routes = summary[summary["asset_type"].eq("transmission_line")]
     return {
-        segment: asset for asset, segments in zip(lines["asset_id"], lines["lines"]) for segment in segments.split()
+        segment: route
+        for route, segments in zip(routes["asset_id"], routes["line_ids"])
+        for segment in segments.split()
     }
 
 
@@ -632,9 +633,9 @@ def _island_bounds(islands, margin: float = 0.01) -> tuple[float, float, float, 
     return (minx - margin, miny - margin, maxx + margin, maxy + margin)
 
 
-def _transmission(edges: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """Return the edges above ``MAX_RADIAL_LINE_VOLTAGE_KV``, the lines of the power flow."""
-    return edges[edges["model_v_nom_kv"].astype(float) > MAX_RADIAL_LINE_VOLTAGE_KV]
+def _transmission_lines(edges: gpd.GeoDataFrame, summary: pd.DataFrame) -> gpd.GeoDataFrame:
+    """Return the edges that are line segments of the power flow in ``summary``."""
+    return edges[edges["line_id"].isin(_route_of_line(summary))]
 
 
 def _dot(colour: str, label: str, size: float = 8, marker: str = "o") -> Line2D:
@@ -680,10 +681,10 @@ def _area_demand_mw() -> pd.DataFrame:
     weights = pd.read_csv(DEMAND_DIR / "service_weights_substations.csv")
     levels = demand_levels()
     table = weights.set_index("bus_id")[["name", "island", "service_weight"]].rename(
-        columns={"service_weight": "share_of_island"}
+        columns={"service_weight": "share_of_island_demand"}
     )
-    table["peak_mw"] = demand_by_supply_point(weights, levels, "peak")
-    table["average_mw"] = demand_by_supply_point(weights, levels, "average")
+    table["peak_demand_mw"] = demand_by_supply_point(weights, levels, "peak")
+    table["average_demand_mw"] = demand_by_supply_point(weights, levels, "average")
     return table
 
 
@@ -694,16 +695,17 @@ def demand_levels() -> pd.DataFrame:
 
 def area_demand() -> pd.DataFrame:
     """Return each substation area's share of its island's demand and its demand at peak and average (MW)."""
-    table = _area_demand_mw().rename(columns={"name": "area"}).reset_index(drop=True)
-    return table.sort_values(["island", "peak_mw"], ascending=[True, False]).reset_index(drop=True)
+    table = _area_demand_mw().rename(columns={"name": "area_name"}).reset_index(drop=True)
+    return table.sort_values(["island", "peak_demand_mw"], ascending=[True, False]).reset_index(drop=True)
 
 
 def failures_by_island(summary: pd.DataFrame) -> pd.DataFrame:
-    """Return, for each island, its peak demand and plant capacity (MW), and the number of substations, lines and
-    plants failed and of those failures that leave demand unmet.
+    """Return, for each island, its peak demand and plant capacity (MW), and the number of components of the power
+    flow failed, by type, and of those failures that leave demand unmet.
 
-    ``largest_plant_mw``: the island's largest plant. When ``plant_capacity_mw`` minus it exceeds ``peak_demand_mw``,
-    no single plant failure on the island leaves demand unmet for lack of generation.
+    ``largest_plant_capacity_mw``: the capacity of the island's largest plant. When ``plant_capacity_mw`` minus
+    ``largest_plant_capacity_mw`` exceeds ``peak_demand_mw``, no single plant failure on the island leaves demand
+    unmet for lack of generation.
     """
     plants = _plants()
     peak = demand_levels().query("level == 'peak'").set_index("island")["demand_mw"]
@@ -711,13 +713,14 @@ def failures_by_island(summary: pd.DataFrame) -> pd.DataFrame:
         {
             "peak_demand_mw": peak,
             "plant_capacity_mw": plants.groupby("island")["capacity_mw"].sum(),
-            "largest_plant_mw": plants.groupby("island")["capacity_mw"].max(),
+            "largest_plant_capacity_mw": plants.groupby("island")["capacity_mw"].max(),
         }
     )
-    unmet = summary["unmet_peak_mw"].gt(0) | summary["unmet_mwh_per_day"].gt(0)
-    failed = summary.groupby(["island", "asset_type"]).size()
-    leaving = summary[unmet].groupby(["island", "asset_type"]).size()
-    for asset_type in ("substation", "line", "plant"):
+    components = summary[summary["method"].eq("power_flow")]
+    unmet = components["unmet_peak_mw"].gt(0) | components["unmet_mwh_per_day"].gt(0)
+    failed = components.groupby(["island", "asset_type"]).size()
+    leaving = components[unmet].groupby(["island", "asset_type"]).size()
+    for asset_type in components["asset_type"].drop_duplicates():
         table[f"{asset_type}s_failed"] = [int(failed.get((island, asset_type), 0)) for island in table.index]
         table[f"{asset_type}s_leaving_demand_unmet"] = [
             int(leaving.get((island, asset_type), 0)) for island in table.index
@@ -733,28 +736,27 @@ def unmet_by_area(summary: pd.DataFrame, by_area: pd.DataFrame) -> pd.DataFrame:
     """Return ``criticality_by_area.csv`` with names: one row per failure of a component of the power flow and
     substation area with unmet demand.
 
-    ``asset`` and ``area`` name the failed component and the area. ``area_status``, one of ``AREA_STATUS``: the
-    failed substation's own area; another area left without supply at peak; or another area that keeps some
-    supply. ``unmet_share_of_peak``: the share of the area's peak demand that is unmet. Rows follow the order of
-    :func:`unmet_by_cause`.
+    ``asset_name`` and ``area_name`` name the failed component and the area. ``area_status``, one of
+    ``AREA_STATUS``: the failed substation's own area; another area left without supply at peak; or another area
+    that keeps some supply. ``unmet_share_of_peak``: the share of the area's peak demand that is unmet. Rows follow
+    the order of :func:`unmet_by_cause`.
     """
     summary, by_area = power_flow_components(summary, by_area)
     assets = summary.set_index("asset_id")
-    area_peak = _area_demand_mw()["peak_mw"]
+    area_peak = _area_demand_mw()["peak_demand_mw"]
     table = by_area.copy()
     is_substation = table["asset_id"].map(assets["asset_type"]).eq("substation")
     own = is_substation & table["area_bus_id"].eq("bus::" + table["asset_id"])
     share = table["unmet_peak_mw"] / table["area_bus_id"].map(area_peak)
     table["area_status"] = np.select([own, share.ge(0.999)], AREA_STATUS[:2], AREA_STATUS[2])
     table["unmet_share_of_peak"] = share
-    table["asset"] = table["asset_id"].map(assets["name"])
-    table["area"] = table["area_name"]
+    table["asset_name"] = table["asset_id"].map(assets["name"])
     table["asset_mwh_per_day"] = table["asset_id"].map(assets["unmet_mwh_per_day"])
     table["asset_peak_mw"] = table["asset_id"].map(assets["unmet_peak_mw"])
     table = table.sort_values(
         ["asset_mwh_per_day", "asset_peak_mw", "asset_id", "unmet_peak_mw"], ascending=[False, False, True, False]
     )
-    columns = ["asset_id", "asset", "area", "area_bus_id", "area_status", "unmet_share_of_peak"]
+    columns = ["asset_id", "asset_name", "area_name", "area_bus_id", "area_status", "unmet_share_of_peak"]
     return table[[*columns, "unmet_mwh_per_day", "unmet_peak_mw"]].reset_index(drop=True)
 
 
@@ -765,7 +767,8 @@ def unmet_by_cause(summary: pd.DataFrame, by_area: pd.DataFrame) -> pd.DataFrame
     ``failed_substation_area_peak_mw``: a failed substation's own area. ``areas_without_supply`` and
     ``areas_without_supply_peak_mw``: the other areas that lose all their supply. ``areas_partly_supplied_peak_mw``:
     unmet demand in areas that keep some supply, because the plants left cannot cover them or lines reach their
-    ratings. ``line_limits_peak_mw``: the part of ``unmet_peak_mw`` due to line ratings.
+    ratings. ``unmet_peak_due_to_ratings_mw``: the part of ``unmet_peak_mw`` due to the ratings of lines and
+    transformers.
     """
     summary, by_area = power_flow_components(summary, by_area)
     areas = unmet_by_area(summary, by_area)
@@ -777,26 +780,26 @@ def unmet_by_cause(summary: pd.DataFrame, by_area: pd.DataFrame) -> pd.DataFrame
         failure_areas = areas[areas["asset_id"].eq(asset_id)]
         at_peak = failure_areas.groupby("area_status")["unmet_peak_mw"].sum()
         parts = {status: float(at_peak.get(status, 0.0)) for status in AREA_STATUS}
-        without = failure_areas.loc[failure_areas["area_status"].eq(AREA_STATUS[1]), "area"]
+        without = failure_areas.loc[failure_areas["area_status"].eq(AREA_STATUS[1]), "area_name"]
         rows.append(
             {
                 "asset_id": asset_id,
-                "asset": asset["name"],
-                "type": asset["asset_type"],
+                "asset_name": asset["name"],
+                "asset_type": asset["asset_type"],
                 "unmet_mwh_per_day": float(asset["unmet_mwh_per_day"]),
                 "unmet_peak_mw": unmet,
                 "failed_substation_area_peak_mw": parts[AREA_STATUS[0]],
                 "areas_without_supply": ", ".join(without),
                 "areas_without_supply_peak_mw": parts[AREA_STATUS[1]],
                 "areas_partly_supplied_peak_mw": parts[AREA_STATUS[2]],
-                "line_limits_peak_mw": float(asset["line_limits_peak_mw"]),
+                "unmet_peak_due_to_ratings_mw": float(asset["unmet_peak_due_to_ratings_mw"]),
             }
         )
     table = pd.DataFrame(rows).sort_values(["unmet_mwh_per_day", "unmet_peak_mw"], ascending=False)
     return table.reset_index(drop=True)
 
 
-def plot_criticality_map(
+def plot_transmission_criticality(
     summary: pd.DataFrame, quantity: str = "unmet_mwh_per_day", *, clip=None, ax=None, figsize=(9, 11)
 ):
     """Map the transmission lines, substations and plants, coloured by the unmet demand when each fails.
@@ -808,26 +811,35 @@ def plot_criticality_map(
     what, unit = QUANTITIES[quantity]
     nodes, edges = _criticality_layers()
     unmet = summary.set_index("asset_id")[quantity]
-    ceb = _transmission(edges).copy()
-    ceb["unmet"] = ceb["line_id"].map(_route_of_line(summary)).map(unmet).fillna(0.0)
-    subs = nodes[nodes["kind"].eq("substation")].copy()
-    substation = subs["bus_id"].str.removeprefix("bus::")  # the asset_id of the criticality tables
-    subs["unmet"] = substation.map(unmet).fillna(0.0)
-    subs["name"] = substation.map(summary.set_index("asset_id")["name"]).fillna(substation)
+    transmission = _transmission_lines(edges, summary).copy()
+    transmission["unmet"] = transmission["line_id"].map(_route_of_line(summary)).map(unmet).fillna(0.0)
+    substations = nodes[nodes["kind"].eq("substation")].copy()
+    substation_id = substations["bus_id"].str.removeprefix("bus::")  # the asset_id of the criticality tables
+    substations["unmet"] = substation_id.map(unmet).fillna(0.0)
+    substations["name"] = substation_id.map(summary.set_index("asset_id")["name"]).fillna(substation_id)
     plants = _plants().copy()
     plants["unmet"] = plants["asset_id"].map(unmet).fillna(0.0)
-    clip = clip or _island_bounds(set(ceb["region"]))
-    roads, ceb, subs, plants = (_clip(frame, clip) for frame in (edges[edges["source"].eq("osm")], ceb, subs, plants))
+    clip = clip or _island_bounds(set(transmission["region"]))
+    roads, transmission, substations, plants = (
+        _clip(frame, clip) for frame in (edges[edges["source"].eq("osm")], transmission, substations, plants)
+    )
     plants = plants.sort_values("unmet")  # a plant with unmet demand is drawn over one at the same site without
-    norm = Normalize(0, max([frame["unmet"].max() for frame in (ceb, subs, plants) if len(frame)] + [1.0]))
+    norm = Normalize(
+        0, max([frame["unmet"].max() for frame in (transmission, substations, plants) if len(frame)] + [1.0])
+    )
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
     _draw(roads, ax, color=_CONTEXT, linewidth=0.2, zorder=1)
-    hit, sub_hit, plant_hit = ceb["unmet"].round(1) > 0, subs["unmet"].round(1) > 0, plants["unmet"].round(1) > 0
-    _draw(ceb[~hit], ax, color=_NO_LOSS, linewidth=1.2, zorder=2)
-    if hit.any():
-        _draw(ceb[hit], ax, color=_SCALE(norm(ceb.loc[hit, "unmet"].to_numpy())), linewidth=3, zorder=3)
-    plant_colours = [_SCALE(norm(value)) if drawn else _NO_LOSS for value, drawn in zip(plants["unmet"], plant_hit)]
+    line_leaves_unmet = transmission["unmet"].round(1) > 0
+    substation_leaves_unmet = substations["unmet"].round(1) > 0
+    plant_leaves_unmet = plants["unmet"].round(1) > 0
+    _draw(transmission[~line_leaves_unmet], ax, color=_NO_UNMET, linewidth=1.2, zorder=2)
+    if line_leaves_unmet.any():
+        colours = _SCALE(norm(transmission.loc[line_leaves_unmet, "unmet"].to_numpy()))
+        _draw(transmission[line_leaves_unmet], ax, color=colours, linewidth=3, zorder=3)
+    plant_colours = [
+        _SCALE(norm(value)) if leaves else _NO_UNMET for value, leaves in zip(plants["unmet"], plant_leaves_unmet)
+    ]
     ax.scatter(
         plants.geometry.x,
         plants.geometry.y,
@@ -838,9 +850,14 @@ def plot_criticality_map(
         linewidth=1,
         zorder=4,
     )
-    colours = [_SCALE(norm(value)) if drawn else _NO_LOSS for value, drawn in zip(subs["unmet"], sub_hit)]
-    ax.scatter(subs.geometry.x, subs.geometry.y, s=70, c=colours, edgecolor="white", linewidth=1.5, zorder=4)
-    for name, point in zip(subs["name"], subs.geometry):
+    colours = [
+        _SCALE(norm(value)) if leaves else _NO_UNMET
+        for value, leaves in zip(substations["unmet"], substation_leaves_unmet)
+    ]
+    ax.scatter(
+        substations.geometry.x, substations.geometry.y, s=70, c=colours, edgecolor="white", linewidth=1.5, zorder=4
+    )
+    for name, point in zip(substations["name"], substations.geometry):
         ax.annotate(
             name,
             (point.x, point.y),
@@ -854,13 +871,17 @@ def plot_criticality_map(
     plt.colorbar(
         ScalarMappable(norm, _SCALE), ax=ax, shrink=0.4, label=f"Unmet demand when the component fails ({unit})"
     )
+    leaves, leaves_none = "failure leaves demand unmet", "failure leaves no demand unmet"
     entries = [
-        (hit.any(), Line2D([], [], color=_SCALE(0.6), linewidth=3, label="transmission line, unmet demand")),
-        ((~hit).any(), Line2D([], [], color=_NO_LOSS, linewidth=1.2, label="transmission line, no unmet demand")),
-        (sub_hit.any(), _dot(_SCALE(0.6), "substation, unmet demand")),
-        ((~sub_hit).any(), _dot(_NO_LOSS, "substation, no unmet demand")),
-        (plant_hit.any(), _dot(_SCALE(0.6), "plant, unmet demand", size=7, marker="s")),
-        ((~plant_hit).any(), _dot(_NO_LOSS, "plant, no unmet demand", size=7, marker="s")),
+        (line_leaves_unmet.any(), Line2D([], [], color=_SCALE(0.6), linewidth=3, label=f"transmission line, {leaves}")),
+        (
+            (~line_leaves_unmet).any(),
+            Line2D([], [], color=_NO_UNMET, linewidth=1.2, label=f"transmission line, {leaves_none}"),
+        ),
+        (substation_leaves_unmet.any(), _dot(_SCALE(0.6), f"substation, {leaves}")),
+        ((~substation_leaves_unmet).any(), _dot(_NO_UNMET, f"substation, {leaves_none}")),
+        (plant_leaves_unmet.any(), _dot(_SCALE(0.6), f"plant, {leaves}", size=7, marker="s")),
+        ((~plant_leaves_unmet).any(), _dot(_NO_UNMET, f"plant, {leaves_none}", size=7, marker="s")),
         (len(roads) > 0, Line2D([], [], color=_CONTEXT, linewidth=1, label="estimated distribution network")),
     ]
     ax.legend(handles=[entry for drawn, entry in entries if drawn], loc="upper left", frameon=False, fontsize=8)
@@ -871,16 +892,16 @@ def plot_criticality_map(
 
 def distribution_line_counts(summary: pd.DataFrame, threshold_mw: float = 1.0) -> pd.DataFrame:
     """Return, for each island, its distribution lines, those in service in radial operation, the number whose
-    failure leaves at least ``threshold_mw`` unmet at peak, and the largest unmet demand (MW)."""
+    failure leaves at least ``threshold_mw`` unmet at peak, and the largest unmet demand at peak (MW)."""
     lines = summary[summary["asset_type"].eq("distribution_line")].groupby("island")
     return pd.DataFrame(
         {
             "distribution_lines": lines.size(),
             "in_service": lines["in_service"].sum(),
-            f"lines_at_least_{threshold_mw:g}_mw": lines["unmet_peak_mw"].agg(
+            f"lines_leaving_{threshold_mw:g}_mw_unmet": lines["unmet_peak_mw"].agg(
                 lambda unmet: int((unmet >= threshold_mw).sum())
             ),
-            "largest_peak_mw": lines["unmet_peak_mw"].max(),
+            "largest_unmet_peak_mw": lines["unmet_peak_mw"].max(),
         }
     ).reset_index()
 
@@ -892,8 +913,8 @@ def largest_distribution_failures(
     ``QUANTITIES``), with the substation area each is in."""
     lines = summary[summary["asset_type"].eq("distribution_line")].nlargest(count, quantity)
     area_of_line = by_area.drop_duplicates("asset_id").set_index("asset_id")["area_name"]
-    lines = lines.assign(area=lines["asset_id"].map(area_of_line))
-    columns = ["asset_id", "area", "island", "unmet_peak_mw", "unmet_mwh_per_day"]
+    lines = lines.assign(area_name=lines["asset_id"].map(area_of_line))
+    columns = ["asset_id", "area_name", "island", "unmet_peak_mw", "unmet_mwh_per_day"]
     return lines[columns].reset_index(drop=True)
 
 
@@ -917,32 +938,39 @@ def plot_distribution_criticality(
     roads = _clip(roads, clip).sort_values("unmet")  # the largest values are drawn on top
     top = max(float(roads["unmet"].max()) if len(roads) else 0.0, 1e-3)
     norm = LogNorm(top / 100, top)
-    hit = roads["unmet"] >= top / 100
-    ceb = _clip(_transmission(edges), clip)
-    subs = _clip(nodes[nodes["kind"].eq("substation")], clip)
+    leaves_unmet = roads["unmet"] >= top / 100
+    transmission = _clip(_transmission_lines(edges, summary), clip)
+    substations = _clip(nodes[nodes["kind"].eq("substation")], clip)
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
-    _draw(roads[roads["open"]], ax, color=_NO_LOSS, linewidth=0.4, linestyle=(0, (1, 2)), zorder=1)
-    _draw(roads[~hit & ~roads["open"]], ax, color=_CONTEXT, linewidth=0.3, zorder=1)
-    if hit.any():
-        _draw(roads[hit], ax, color=_SCALE(norm(roads.loc[hit, "unmet"].to_numpy())), linewidth=0.9, zorder=2)
-    _draw(ceb, ax, color=_NO_LOSS, linewidth=1.0, zorder=3)
-    ax.scatter(subs.geometry.x, subs.geometry.y, s=25, color=_NO_LOSS, edgecolor="white", linewidth=1, zorder=4)
+    _draw(roads[roads["open"]], ax, color=_NO_UNMET, linewidth=0.4, linestyle=(0, (1, 2)), zorder=1)
+    _draw(roads[~leaves_unmet & ~roads["open"]], ax, color=_CONTEXT, linewidth=0.3, zorder=1)
+    if leaves_unmet.any():
+        colours = _SCALE(norm(roads.loc[leaves_unmet, "unmet"].to_numpy()))
+        _draw(roads[leaves_unmet], ax, color=colours, linewidth=0.9, zorder=2)
+    _draw(transmission, ax, color=_NO_UNMET, linewidth=1.0, zorder=3)
+    ax.scatter(
+        substations.geometry.x, substations.geometry.y, s=25, color=_NO_UNMET, edgecolor="white", linewidth=1, zorder=4
+    )
     plt.colorbar(
         ScalarMappable(norm, _SCALE), ax=ax, shrink=0.4, label=f"Unmet demand when the line fails ({unit}, log scale)"
     )
+    small = f"failure leaves under {top / 100:.2g} {unit} unmet"
     entries = [
-        (hit.any(), Line2D([], [], color=_SCALE(0.6), linewidth=1.5, label="distribution line, unmet demand")),
         (
-            (~hit & ~roads["open"]).any(),
-            Line2D([], [], color=_CONTEXT, linewidth=1, label=f"distribution line, under {top / 100:.2g} {unit} unmet"),
+            leaves_unmet.any(),
+            Line2D([], [], color=_SCALE(0.6), linewidth=1.5, label="distribution line, failure leaves demand unmet"),
+        ),
+        (
+            (~leaves_unmet & ~roads["open"]).any(),
+            Line2D([], [], color=_CONTEXT, linewidth=1, label=f"distribution line, {small}"),
         ),
         (
             roads["open"].any(),
-            Line2D([], [], color=_NO_LOSS, linewidth=1, linestyle=(0, (1, 2)), label="distribution line, open"),
+            Line2D([], [], color=_NO_UNMET, linewidth=1, linestyle=(0, (1, 2)), label="distribution line, open"),
         ),
-        (len(ceb) > 0, Line2D([], [], color=_NO_LOSS, linewidth=1, label="transmission line")),
-        (len(subs) > 0, _dot(_NO_LOSS, "substation", size=6)),
+        (len(transmission) > 0, Line2D([], [], color=_NO_UNMET, linewidth=1, label="transmission line")),
+        (len(substations) > 0, _dot(_NO_UNMET, "substation", size=6)),
     ]
     ax.legend(handles=[entry for drawn, entry in entries if drawn], loc="lower left", frameon=False, fontsize=8)
     ax.set_axis_off()
@@ -959,8 +987,8 @@ def plot_failure(
     ax=None,
     figsize=(9, 11),
 ):
-    """Map the distribution lines left without supply when ``asset_id``, a substation, transmission line or plant,
-    fails.
+    """Map the distribution lines left without supply when ``asset_id``, a component of the power flow (substation,
+    transmission line, transformer or plant), fails.
 
     Each line is coloured by the share of its substation area's peak demand that is unmet; a line between two
     areas takes the smaller share of its two ends. A box gives the unmet demand and, at peak, its causes (see
@@ -970,38 +998,47 @@ def plot_failure(
     if summary is None or by_area is None:
         summary, by_area = load_criticality()
     asset = summary.set_index("asset_id").loc[asset_id]
+    asset_type = asset["asset_type"].replace("_", " ")
     if asset["method"] != "power_flow":
-        raise ValueError(f"{asset_id} is a {asset['asset_type']}: plot_failure maps substations, lines and plants")
+        raise ValueError(f"{asset_id} is a {asset_type}: plot_failure maps the components of the power flow")
     nodes, edges = _criticality_layers()
-    hit = by_area[by_area["asset_id"].eq(asset_id)]
-    share = (hit["unmet_peak_mw"] / hit["area_bus_id"].map(_area_demand_mw()["peak_mw"])).clip(upper=1.0)
-    share.index = hit["area_bus_id"]
+    failure_areas = by_area[by_area["asset_id"].eq(asset_id)]
+    area_peak = failure_areas["area_bus_id"].map(_area_demand_mw()["peak_demand_mw"])
+    share = (failure_areas["unmet_peak_mw"] / area_peak).clip(upper=1.0)
+    share.index = failure_areas["area_bus_id"]
     areas = _node_areas()
-    lines = edges.drop(index=_transmission(edges).index)
+    transmission = _transmission_lines(edges, summary)
+    lines = edges.drop(index=transmission.index)
     ends = [lines[end].map(areas).map(share).fillna(0.0) for end in ("bus0", "bus1")]
     lines["share"] = np.minimum(*ends)
     clip = clip or _island_bounds([asset["island"]])
     lines = _clip(lines, clip)
-    ceb = _transmission(edges)
-    subs = _clip(nodes[nodes["kind"].eq("substation")], clip)
+    substations = _clip(nodes[nodes["kind"].eq("substation")], clip)
 
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
     unserved = lines["share"] > 0
     _draw(lines[~unserved], ax, color=_CONTEXT, linewidth=0.3, zorder=1)
     _draw(lines[unserved], ax, color=_SCALE(lines.loc[unserved, "share"].to_numpy()), linewidth=0.7, zorder=2)
-    _draw(_clip(ceb, clip), ax, color=_NO_LOSS, linewidth=1.0, zorder=3)
-    ax.scatter(subs.geometry.x, subs.geometry.y, s=25, color=_NO_LOSS, edgecolor="white", linewidth=1, zorder=4)
-    if asset["asset_type"] == "line":
-        failed = ceb[ceb["line_id"].isin(asset["lines"].split())]
+    _draw(_clip(transmission, clip), ax, color=_NO_UNMET, linewidth=1.0, zorder=3)
+    ax.scatter(
+        substations.geometry.x, substations.geometry.y, s=25, color=_NO_UNMET, edgecolor="white", linewidth=1, zorder=4
+    )
+    if asset["asset_type"] == "transmission_line":
+        failed = transmission[transmission["line_id"].isin(asset["line_ids"].split())]
         _draw(failed, ax, color=_FAILED, linewidth=3, zorder=5)
         where = failed.geometry.union_all().representative_point()
-        failed_key = Line2D([], [], color=_FAILED, linewidth=3, label="failed line")
+        failed_key = Line2D([], [], color=_FAILED, linewidth=3, label="failed transmission line")
     else:
-        bus_id = f"bus::{asset_id}" if asset["asset_type"] == "substation" else f"asset::{asset_id}"
+        if asset["asset_type"] == "substation":
+            bus_id = f"bus::{asset_id}"
+        elif asset["asset_type"] == "transmission_transformer":
+            bus_id = load_pypsa(CRITICALITY_NETWORK).transformers.at[asset_id, "bus0"]
+        else:
+            bus_id = f"asset::{asset_id}"
         where = nodes.set_index("bus_id").geometry[bus_id]
         ax.scatter([where.x], [where.y], s=110, color=_FAILED, edgecolor="white", linewidth=1.5, zorder=5)
-        failed_key = _dot(_FAILED, f"failed {asset['asset_type']}", size=10)
+        failed_key = _dot(_FAILED, f"failed {asset_type}", size=10)
     ax.annotate(
         asset["name"], (where.x, where.y), xytext=(8, -12), textcoords="offset points", color=_TEXT, path_effects=_HALO
     )
@@ -1010,10 +1047,10 @@ def plot_failure(
             ScalarMappable(Normalize(0, 1), _SCALE), ax=ax, shrink=0.4, label="Share of the area's peak demand unmet"
         )
     key = [failed_key, Line2D([], [], color=_CONTEXT, linewidth=1, label="distribution line, supplied")]
-    if len(_clip(ceb, clip)):
-        key.append(Line2D([], [], color=_NO_LOSS, linewidth=1, label="transmission line"))
-    if len(subs):
-        key.append(_dot(_NO_LOSS, "substation", size=6))
+    if len(_clip(transmission, clip)):
+        key.append(Line2D([], [], color=_NO_UNMET, linewidth=1, label="transmission line"))
+    if len(substations):
+        key.append(_dot(_NO_UNMET, "substation", size=6))
     ax.legend(handles=key, loc="lower left", frameon=False, fontsize=8)
     ax.text(
         0.01,
@@ -1026,8 +1063,7 @@ def plot_failure(
     )
     ax.set_axis_off()
     ax.set_title(
-        f"Distribution network without supply when one component fails:\n{asset['name']} ({asset['asset_type']})",
-        loc="left",
+        f"Distribution network without supply when one component fails:\n{asset['name']} ({asset_type})", loc="left"
     )
     return ax
 
@@ -1056,28 +1092,29 @@ def _unmet_breakdown(asset_id, asset, summary, by_area) -> str:
 def plot_line_ratings(*, clip=None, ax=None, figsize=(9, 11)):
     """Map the transmission line ratings, by design voltage (colour) and number of circuits (width).
 
-    From ``line_ratings.csv`` of ``build_energy_criticality``, the ratings the power flow used. The legend gives
-    each class's rating at the voltage the lines run at.
+    From ``line_ratings.csv`` of ``build_energy_criticality``, the ratings the power flow used. The key gives the
+    rating of each design voltage and number of circuits at the nominal voltage of the lines.
     ``clip``: a ``(minx, miny, maxx, maxy)`` box in degrees; the default is the islands with transmission lines.
     """
     ratings = pd.read_csv(CRITICALITY_DIR / "line_ratings.csv")
     _, edges = _criticality_layers()
-    lines = _transmission(edges).merge(ratings, on="line_id", how="inner")
+    lines = edges.merge(ratings, on="line_id", how="inner")
     clip = clip or _island_bounds(set(lines["region"]))
     lines = _clip(lines, clip)
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
-    _draw(_clip(edges[edges["source"].eq("osm")], clip), ax, color=_CONTEXT, linewidth=0.2, zorder=1)
     voltages = sorted(lines["design_voltage_kv"].unique())
-    if len(voltages) > len(_CLASS_COLOURS):
-        raise ValueError(f"{len(voltages)} design voltages; colours for {len(_CLASS_COLOURS)} only")
-    colour_of = dict(zip(voltages, _CLASS_COLOURS))
+    if len(voltages) > len(_DESIGN_VOLTAGE_COLOURS):
+        raise ValueError(f"{len(voltages)} design voltages; colours for {len(_DESIGN_VOLTAGE_COLOURS)} only")
+    colour_of = dict(zip(voltages, _DESIGN_VOLTAGE_COLOURS))
     for (kv, count, rating), block in lines.groupby(["design_voltage_kv", "circuits", "rating_mva"], sort=True):
         circuit_word = "circuit" if count == 1 else "circuits"
         label = f"{kv:g} kV, {count:g} {circuit_word}: {rating:.0f} MVA, {block['length_km'].sum():.0f} km"
         _draw(block, ax, color=colour_of[kv], linewidth=1.2 * count, label=label, zorder=2)
-    running = "/".join(f"{kv:g}" for kv in sorted(lines["nominal_voltage_kv"].unique()))
-    title = f"Design voltage, circuits: rating at {running} kV, length"
+    roads = _clip(edges[edges["source"].eq("osm")], clip)
+    _draw(roads, ax, color=_CONTEXT, linewidth=0.2, zorder=1, label="estimated distribution network")
+    nominal = "/".join(f"{kv:g}" for kv in sorted(lines["nominal_voltage_kv"].unique()))
+    title = f"Design voltage, circuits: rating at {nominal} kV, length"
     ax.legend(loc="upper left", frameon=False, title=title, alignment="left")
     ax.set_axis_off()
     ax.set_title("Transmission line ratings by design voltage and number of circuits", loc="left")

@@ -4,7 +4,7 @@ import pytest
 
 from energy.connectivity import distribution_failures
 
-ISLAND_CARRIERS = ("thermal", "hydro")
+GRID_FORMING_CARRIERS = ("thermal", "hydro")
 
 
 def _feeders():
@@ -38,12 +38,12 @@ def _feeders():
     return network, weights
 
 
-def test_distribution_lines_run_radially_cut_off_the_nodes_beyond_them():
+def test_distribution_lines_run_radially_cut_off_the_nodes_downstream_of_them():
     network, weights = _feeders()
     demand = {"peak": pd.Series({"mauritius": 100.0}), "average": pd.Series({"mauritius": 50.0})}
 
     table, not_joined, counts = distribution_failures(
-        network.lines, network.generators, weights, demand, island_carriers=ISLAND_CARRIERS
+        network.lines, network.generators, weights, demand, grid_forming_carriers=GRID_FORMING_CARRIERS
     )
 
     # l12 feeds d2 (10 MW) and l13 feeds d3 and d4 (40 MW), so l23, a longer route to d3, is open. The tie between
@@ -55,14 +55,14 @@ def test_distribution_lines_run_radially_cut_off_the_nodes_beyond_them():
     assert table.at["l13", "unmet_average_mw"] == pytest.approx(20.0)
     assert table.at["tie", "area_bus_id"] == ""
     assert not_joined == {"peak": 0.0, "average": 0.0}
-    assert counts == {"distribution_lines": 5, "in_service": 3, "between_areas": 1, "connections_added_by_the_build": 2}
+    assert counts == {"in_service": 3, "between_areas": 1, "connections_to_roads": 2}
 
-    # A 30 MW thermal plant at d4 keeps d4 supplied, and supplies 30 of the 40 MW beyond l13.
+    # A 30 MW thermal plant at d4 keeps d4 supplied, and supplies 30 of the 40 MW downstream of l13.
     network.import_components_from_dataframe(
         pd.DataFrame({"bus": ["d4"], "p_nom": [30.0], "carrier": ["thermal"]}, index=["plant_d4"]), "Generator"
     )
     with_plant, _, _ = distribution_failures(
-        network.lines, network.generators, weights, demand, island_carriers=ISLAND_CARRIERS
+        network.lines, network.generators, weights, demand, grid_forming_carriers=GRID_FORMING_CARRIERS
     )
     assert with_plant.loc[["l13", "l34"], "unmet_peak_mw"].tolist() == pytest.approx([10.0, 0.0])
 
@@ -74,7 +74,12 @@ def test_a_failure_starts_from_the_supply_with_nothing_failed():
     supplied = {"peak": pd.Series({"bus::S": 0.5, "bus::T": 1.0}), "average": pd.Series({"bus::S": 1.0})}
 
     table, _, _ = distribution_failures(
-        network.lines, network.generators, weights, demand, island_carriers=ISLAND_CARRIERS, supplied_share=supplied
+        network.lines,
+        network.generators,
+        weights,
+        demand,
+        grid_forming_carriers=GRID_FORMING_CARRIERS,
+        supplied_share=supplied,
     )
 
     assert table.at["l13", "unmet_peak_mw"] == pytest.approx(20.0)

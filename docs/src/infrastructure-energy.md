@@ -27,7 +27,7 @@ are not public. The folders are in `data/incoming/Infrastructure/Energy/`:
 | Night lights, 12 monthly images for 2024 | VIIRS (Earth Observation Group), downloaded | `Nighttime Lights/` |
 | Population, 100 m grid for 2020 | WorldPop, downloaded | `Population/` |
 | Substations and 66 kV lines (Mauritius) | CEB | `Substation/`, `Power Transmission/` |
-| Circuits of each line, the voltage it was built for, substation names | read from CEB's map of power stations and main transmission lines (2025) | `Power Transmission/ceb_line_circuits.csv`, `Substation/ceb_substation_names.csv` |
+| Circuits and design voltage of each line, substation names | read from CEB's map of power stations and main transmission lines (2025) | `Power Transmission/ceb_line_circuits.csv`, `Substation/ceb_substation_names.csv` |
 | Generation sites | CEB | `Generation Source/` |
 | Monthly peak demand, annual demand by sector | CEB | `Power Demand/` |
 | Distribution network | pending | |
@@ -93,9 +93,10 @@ default fills the gap. The outputs mark which values are defaults.
 The rule `compute_energy_criticality` uses two methods, one for each part of
 the network:
 
-- a linear power flow for each failure of a substation, transmission line,
-  transformer or power plant, on the lines above `max_radial_line_voltage_kv`
-  and the transformers between them, so that their ratings count;
+- a linear optimal power flow for each failure of a substation, transmission
+  line, transformer or power plant, on the lines above
+  `max_radial_line_voltage_kv` and the transformers between them, so that their
+  ratings count;
 - the connectivity of the network for each failure of a distribution line, at
   or below that voltage.
 
@@ -155,20 +156,23 @@ lose the grid.
 A line keeps the rating and reactance the network gives it where the network
 marks them as given (`s_nom_inferred` and `x_inferred` false), as a network
 built from CEB's data would. The networks the workflow builds mark neither, so
-each line takes the defaults of a standard PyPSA line type: its number of
-circuits, read from CEB's map, times the rating of one circuit at the voltage
-the line runs at in the network, 66 kV (53.7 MVA for lines built for 66 kV and
-73.7 MVA for lines built for 132 kV), and the type's reactance per km times the
-line's length, divided by its circuits. A transformer's rating and reactance
-come from the network. Each failure that leaves demand unmet at peak is solved
-a second time without the ratings of lines and transformers; the difference is
-`line_limits_peak_mw`, the part of the unmet demand due to the ratings.
+each line takes the defaults of the standard PyPSA line type of its design
+voltage: its number of circuits, read from CEB's map, times the rating of one
+circuit at the line's nominal voltage, 66 kV (53.7 MVA for lines designed for
+66 kV and 73.7 MVA for lines designed for 132 kV), and the type's reactance per
+km times the line's length, divided by its circuits. A transformer's rating and
+reactance come from the network. After a failure, lines and transformers can
+carry up to their full rating: PyPSA-Earth keeps 30% of each rating as a margin
+for failures it does not model, and here each failure is modelled. Each failure
+that leaves demand unmet at peak is solved a second time without the ratings of
+lines and transformers; the difference is `unmet_peak_due_to_ratings_mw`, the
+part of the unmet demand due to the ratings.
 
 The two tables read from CEB's map are optional: `line_circuits` under
 `criticality` in `config/energy/energy.yaml`, and `substation_names` at the top
 of the file, which names the substations from the first step on. Without the
 line circuits table, each run of segments between two substations or junctions
-is one line, with one circuit built for the voltage it runs at. Without the
+is one line, with one circuit, designed for the voltage it runs at. Without the
 names table, substations keep their ids.
 
 #### Connectivity
@@ -326,17 +330,16 @@ The criticality rule reads its settings from `criticality` in
 | --- | --- | --- |
 | `network` | inferred-provided | The network that `build_energy_criticality` analyses, with the region added: `inferred-provided` or `inferred-osm`. |
 | `max_radial_line_voltage_kv` | 35 | Lines above it are transmission lines in meshed operation (power flow); lines at or below it are distribution lines in radial operation (connectivity). The demand shares use it too. Keep it between the two voltages (see "Criticality" above). |
-| `island_carriers` | thermal, hydro | Plants that keep supply going in a part of the network cut off from the rest. |
+| `grid_forming_carriers` | thermal, hydro | Carriers of the plants that can supply a part of the network cut off from the rest (grid-forming plants). |
 | `line_circuits` | `Power Transmission/ceb_line_circuits.csv` | Each CEB line's route, design voltage and circuits, for the power flow. Optional. |
-| `line_types` | 149-AL1/24-ST1A for lines built for 66 kV, 243-AL1/39-ST1A for 132 kV | The PyPSA line type of one circuit, which sets a line's default rating and reactance in the power flow. |
-| `s_max_pu` | 1.0 | The share of a line's rating that the power flow can use after a failure. |
+| `line_types` | 149-AL1/24-ST1A for lines designed for 66 kV, 243-AL1/39-ST1A for 132 kV | The PyPSA line type of one circuit, which sets a line's default rating and reactance in the power flow. |
 
-The components and service areas take their names from the network, which
-has them from `substation_names` at the top of the file. `criticality.csv` has
-a row for every component, distribution lines included, so it is the table to
-map. `line_limits_peak_mw` gives the unmet demand that the ratings of lines and
-transformers add to a failure solved by the power flow; it is zero for every
-failure with the default ratings.
+The components and service areas take their names from the network, which has
+them from `substation_names` at the top of the file. `criticality.csv` has a
+row for every component, distribution lines included, so it is the table to
+map. `unmet_peak_due_to_ratings_mw` gives the unmet demand that the ratings of
+lines and transformers add to a failure solved by the power flow; it is zero
+for every failure with the default ratings.
 
 ## Outputs
 
@@ -361,13 +364,14 @@ failure with the default ratings.
 - `data/results/energy/<date>-results/criticality/<network>/`, where `<date>`
   is the date of the pack:
   - `criticality.csv`: one row per substation, transmission line, transformer,
-    plant and distribution line, with `unmet_mwh_per_day` and `unmet_peak_mw`
-    when that component fails; `line_limits_peak_mw`, the part of
-    `unmet_peak_mw` due to the ratings of lines and transformers, empty for a
-    distribution line; `in_service`, false for a distribution line that radial
-    operation leaves open; and `method`, `power_flow` or `connectivity`. A
-    distribution line's `asset_id` is its `line_id` in the network's edges
-    layer;
+    plant and distribution line (`asset_type`), with `unmet_mwh_per_day` and
+    `unmet_peak_mw` when that component fails; `unmet_peak_due_to_ratings_mw`,
+    the part of `unmet_peak_mw` due to the ratings of lines and transformers,
+    empty for a distribution line; `in_service`, false for a distribution line
+    that radial operation leaves open; `method`, `power_flow` or
+    `connectivity`; and `line_ids`, the network's lines that make up a
+    transmission line, or the distribution line itself. A distribution line's
+    `asset_id` is its `line_id` in the network's edges layer;
   - `criticality_by_area.csv`: one row for each failure and each service
     area left with unmet demand, with the same two quantities; a distribution
     line has one row, for its own area, and neither table lists the nodes it
@@ -377,9 +381,10 @@ failure with the default ratings.
     name. When demand is unmet with nothing failed, a failure can move that
     shortfall from one area to another, so a failure's areas can add up to
     more than its value in `criticality.csv`;
-  - `line_ratings.csv`: the rating of each transmission line segment, with
-    its line (`asset_id`), the voltage it was built for, its circuits, the
-    voltage it runs at, and `inferred_rating`, true where the rating is a
+  - `line_ratings.csv`: the rating of each transmission line segment
+    (`rating_mva`), with its line (`asset_id`), its design voltage
+    (`design_voltage_kv`), its circuits, its nominal voltage
+    (`nominal_voltage_kv`), and `inferred_rating`, true where the rating is a
     default rather than the network's own;
   - `metadata.json`: the inputs and settings, the unmet demand with nothing
     failed, counts of components, and any warning about
