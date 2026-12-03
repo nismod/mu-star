@@ -470,6 +470,18 @@ def test_a_substation_on_an_island_that_is_one_bus_takes_out_its_own_demand_and_
     assert summary.set_index("asset_id")["unmet_peak_mw"].to_dict() == pytest.approx({"SUB_A": 60.0, "SUB_B": 20.0})
 
 
+def test_power_flow_solves_an_island_that_is_one_bus_with_many_plants():
+    network = _network()
+    names = [f"pv_{number}" for number in range(25)]
+    rooftops = pd.DataFrame({"bus": "bus::SUB_B", "p_nom": 1.0, "carrier": "solar"}, index=names)
+    network.import_components_from_dataframe(rooftops, "Generator")
+    # At 70 kV, Mauritius is one bus with 27 plants, more than the 20 attached components that PyPSA 0.30 handles on
+    # one bus next to buses with fewer.
+    model = transmission_model(network, SUPPLY_POINT_ISLANDS, max_radial_line_voltage_kv=70.0)
+
+    assert unmet_demand(model, _demand()).sum() == pytest.approx(0.0)
+
+
 def test_lines_the_network_marks_as_out_of_service_carry_no_flow():
     network = _network()
     network.lines["in_service"] = [True, False, None]  # B - C is open; the road line's state is not given

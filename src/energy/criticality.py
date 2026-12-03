@@ -513,13 +513,11 @@ def unmet_demand(
         s_nom=transformer_s_nom,
         s_max_pu=1.0 if with_ratings else UNLIMITED_MVA / transformer_s_nom,
     )
-    network.madd(
-        "Generator",
-        remaining_plants.index,
-        bus=remaining_plants["bus"].to_numpy(),
-        p_nom=remaining_plants["p_nom"].to_numpy(),
-        carrier=remaining_plants["carrier"].to_numpy(),
-    )
+    # Plants cost nothing, so only their capacity at each bus counts: one generator per bus. This also keeps each bus
+    # within the 20 attached components above which PyPSA 0.30 writes a separate nodal balance for a bus and loses the
+    # name of the other buses' dimension (a linopy ValueError), as on an island that is one bus with many plants.
+    capacity = remaining_plants.groupby("bus")["p_nom"].sum()
+    network.madd("Generator", "plants::" + capacity.index, bus=capacity.index.to_numpy(), p_nom=capacity.to_numpy())
     network.madd("Load", "load::" + load.index, bus=load.index.to_numpy(), p_set=load.to_numpy())
     network.madd(
         "Generator",
