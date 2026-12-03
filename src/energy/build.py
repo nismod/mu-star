@@ -284,7 +284,7 @@ def _build_base_network(
             "default_voltage_kv": default_voltage_kv,
             "topology_capacity_mva": topology_capacity_mva,
             "electrical_values_note": (
-                f"Voltages are CEB's 66 kV. Line capacities are a placeholder of {topology_capacity_mva:,.0f} MVA."
+                f"Voltages are CEB's 66 kV. Line capacities are a default of {topology_capacity_mva:,.0f} MVA."
             ),
             "model_line_length_km": validation["totals"]["line_length_km"],
             "line_length_validation": validation["checks"]["line_length_against_published_ceb_total"],
@@ -306,7 +306,7 @@ def _build_base_network(
         publish_voltage=True,
         publish_capacity=False,
         electrical_values_note=(
-            f"Voltages are CEB's 66 kV. Line capacities are a placeholder of {topology_capacity_mva:,.0f} MVA."
+            f"Voltages are CEB's 66 kV. Line capacities are a default of {topology_capacity_mva:,.0f} MVA."
         ),
         stage="topology_only",
     )
@@ -1083,7 +1083,7 @@ def _build_inferred_network(
     table_dir = _inferred_table_dir(output_dir)
     inferred_tables = write_inferred_distribution_tables(graph, table_dir)
 
-    # 5. PyPSA tables, with placeholder voltages and capacities (see electrical_values_note).
+    # 5. PyPSA tables, with default voltages and capacities (see electrical_values_note).
     lines = _graph_line_frame(
         graph,
         default_voltage_kv=inferred_voltage_kv,
@@ -1155,7 +1155,7 @@ def _build_inferred_network(
     spatial_dir = network_path.parent / "geoparquet"
     spatial_outputs = spatial_export_paths(spatial_dir, network_id=network_path.stem)
     electrical_values_note = (
-        f"Placeholder values, in model_v_nom_kv and model_s_nom_mva: roads {inferred_voltage_kv:g} kV and "
+        f"Default values, in model_v_nom_kv and model_s_nom_mva: roads {inferred_voltage_kv:g} kV and "
         f"{inferred_capacity_mva:g} MVA; connections to substations and plants {inferred_anchor_capacity_mva:g} MVA."
     )
     if source == "inferred-provided":

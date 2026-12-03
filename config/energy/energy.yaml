@@ -43,7 +43,7 @@ energy:
     # distance.
     max_anchor_distance_m: 1000
     # Road segments: 11 kV, 5 MVA (a typical overhead 11 kV feeder, about
-    # 260 A). Placeholder.
+    # 260 A), as defaults.
     topology_voltage_kv: 11
     topology_capacity_mva: 5
     # CEB 66 kV lines (inferred-provided only): 50 MVA, typical for a single

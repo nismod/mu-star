@@ -116,7 +116,7 @@ def test_write_network_geoparquet_round_trips_stable_spatial_contract(tmp_path):
     assert manifest["source_metadata"]["sha256"] == hashlib.sha256(source_metadata.read_bytes()).hexdigest()
 
 
-def test_inferred_export_hides_placeholder_electrical_values(tmp_path):
+def test_inferred_export_hides_default_electrical_values(tmp_path):
     buses, lines = _tables()
     buses["inferred"] = True
     buses["region"] = "rodrigues"
