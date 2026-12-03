@@ -1,12 +1,10 @@
-import importlib
 import json
 import os
 
 import pandas as pd
+import pywr.domains.river  # noqa: F401
 from pywr.dataframe_tools import read_dataframe
 from pywr.model import Model
-
-importlib.import_module("pywr.domains.river")
 
 DEMANDS = ["municipal", "industrial", "irrigation"]
 TS_FILES = {
