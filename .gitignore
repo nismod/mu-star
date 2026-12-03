@@ -93,3 +93,12 @@ venv.bak/
 # Water model outputs and generated JSON
 src/water/outputs/
 src/water/*.json
+
+# Example workflow outputs
+example/results/
+
+# Project damage configuration workbook, not shared in this repository
+config/damage/*.xlsx
+
+# pixi environments
+.pixi/

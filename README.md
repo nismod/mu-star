@@ -122,6 +122,17 @@ Activate it any time you pick up work on this repository:
 micromamba activate mu-star
 ```
 
+Alternatively, use [`pixi`](https://pixi.sh/), which reads its configuration
+from `pyproject.toml`:
+
+```shell
+pixi install
+pixi run test        # run the tests
+pixi run lint        # ruff check
+pixi run example     # run the direct damages workflow on the example data
+pixi shell           # or start a shell in the environment
+```
+
 Install `nbstripout` to ensure that no outputs are committed with any jupyter
 notebooks:
 
@@ -169,12 +180,12 @@ damage (rehabiliation) costs to the road network due to fluvial flooding, we'd
 run the following:
 
 ```shell
-snakemake --dry-run --cores 1 data/out/damage/layer-road/rp/peril-flood/subperil-fluvial/ensemble-0/damage.zarr
+snakemake --dry-run --cores 1 data/results/damage/layer-road/rp/peril-flood/subperil-fluvial/source-jba/damage.zarr
 ```
 
 Parts of the requested file path are parameterisable, e.g. `layer-road`,
-`peril-flood`, `subperil-fluvial`. By varying these 'wildcards' different
-outputs can be produced.
+`peril-flood`, `subperil-fluvial`, `source-jba`. By varying these 'wildcards'
+different outputs can be produced.
 
 Note that the `--dry-run` flag asks `snakemake` to report on what work (if any)
 is necessary. As jobs can be long running, this is useful to check beforehand.
@@ -191,42 +202,40 @@ output files.
 
 While this workflow is in development, some of the rules are placeholders.
 
-The energy workflow builds three network products: `base-mauritius` from the
-provided CEB transmission data, and two inferred coverage estimates for
-Mauritius and Rodrigues, `inferred-osm-mauritius-rodrigues` (OpenStreetMap
-power features) and `inferred-provided-mauritius-rodrigues` (provided
-substations, generators and the CEB backbone). Settings live in
-`config/energy/energy.yaml`; file paths there are relative to the data root
-(`data/` unless `data_root` is set in `config/config.yaml`).
+The energy rules build three models of the electricity network and measure the
+unmet demand when each substation, line, transformer or power plant fails. Two
+target rules make the usual outputs and run by their names: `snakemake -c1
+build_energy_networks` builds the three networks and `snakemake -c1
+build_energy_criticality` the criticality tables. How to get the data and run
+the rules is in the Energy chapter of the documentation,
+`docs/src/infrastructure-energy.md`. Settings are in
+`config/energy/energy.yaml`.
 
-Before the first build, place the provided CEB data under
-`data/incoming/energy/provided/` and fetch the OpenStreetMap and night-light
-inputs once. Each fetch needs internet and its `allow_download` flag switched
-on in `config/energy/energy.yaml` (`energy.osm.allow_download` and
-`energy.nightlight.source.allow_download`); switch them off again afterwards so
-later runs stay offline:
+### Direct damages
 
-```shell
-snakemake -c1 fetch_energy_osm
-snakemake -c1 fetch_energy_nightlights
-```
+The direct damages workflow (`workflow/1-damage/`) splits asset layers on
+hazard grids, looks up hazard intensity and samples damages with
+[snail](https://github.com/nismod/snail), using the asset types, damage curves
+and costs in a damage configuration workbook.
 
-Then build all three products:
+Currently, layers and hazards are listed in `config/layer.csv` and
+`config/hazard.csv`, keyed by peril, subperil and source. See
+`docs/src/damages.md` for inputs, outputs and method, and `docs/src/hazards.md`
+for hazard preparation.
 
-```shell
-snakemake -c1 build_energy_networks
-```
-
-To build a single product, ask for its output file, for example:
+The `example/` directory holds a small set of open data to run it on:
 
 ```shell
-snakemake -c1 data/processed/energy/networks/base-mauritius/base-mauritius.nc
+snakemake -c2 example/results/damage/summary.csv --configfile example/config.yaml
 ```
 
-The code entry point is `energy.build.build_network`. Inferred voltages and
-capacities are placeholders, and energy has no disruption analysis yet. See
-`docs/src/infrastructure-energy.md` for the method, inputs, outputs and current
-limitations.
+To see which layers and hazards are available, what will be calculated and what
+configuration is missing, run `snakemake -c1 damage_report`, or equivalently
+with `pixi`:
+
+```shell
+pixi run snakemake -c1 data/results/damage/damage-config-report.txt
+```
 
 ### Testing
 
@@ -237,6 +246,9 @@ environment and running the following from this directory:
 python -m pytest -n 2 src/
 ```
 
+This includes an integration test that runs the direct damages workflow on the
+example data. Skip it with `-m "not integration"`.
+
 Run auto-formatting and check for common minor problems using `ruff`:
 
 ```shell
@@ -246,22 +258,12 @@ ruff check
 
 ### Developer notebooks
 
-For visual debugging while developing a model, the `notebooks/` directory holds
-local, dev-only notebooks that read the pipeline's standard outputs and render
-them. They are namespaced per system and are not part of any workflow rule;
-production visualisation is the separate viewer at
-https://github.com/nismod/irv-standalone. The energy notebooks live in
-`notebooks/energy/`: `00-data-review` looks at the inputs, and
-`01-build-network` runs the build (from a cell or the terminal) and inspects a
-product. Notebook outputs are stripped on commit via `nbstripout`; enable this
-once per clone so committed notebooks stay diff-clean:
-
-```shell
-pre-commit install
-nbstripout --install
-```
-
-See `notebooks/README.md` for the per-system layout and conventions.
+`notebooks/` holds notebooks for looking at the workflow's files while working
+on the code, one folder per system. `notebooks/energy/` has `00_inputs.ipynb`
+for the inputs, `01_networks.ipynb` for the networks and `02_criticality.ipynb`
+for the criticality results. Before committing a
+notebook, do the one-time setup in `notebooks/README.md`, which strips outputs,
+kernel name and Python version on commit.
 
 ## Documentation
 
