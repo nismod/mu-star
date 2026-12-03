@@ -1,6 +1,6 @@
 configfile: "config/config.yaml"
 
-include: "0-preprocess/preprocess.smk"
+include: "0-preprocess/flood.smk"
 include: "0-preprocess/catalogue-open-data.smk"
 include: "0-preprocess/transport.smk"
 include: "0-preprocess/energy.smk"
@@ -13,8 +13,9 @@ include: "5-visualise/hazard.smk"
 
 wildcard_constraints:
     layer=r"layer-\w+",
-    peril=r"peril-(flood|cyclone)",
-    subperil=r"subperil-(wind|fluvial|pluvial|coastal)",
+    peril=r"peril-\w+",
+    subperil=r"subperil-\w+",
+    source=r"source-\w+",
     ensemble=r"ensemble-\d+",
     scenario=r"[A-Za-z0-9][A-Za-z0-9_-]*",
     sector = r"transport|energy|water|building",
