@@ -31,12 +31,15 @@ from pathlib import Path
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 import rasterio
 import shapely
 from rasterio.features import geometry_mask
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
 from shapely.geometry import MultiPoint
+
+from energy.connectivity import given_in_service
 
 logger = logging.getLogger(__name__)
 
@@ -125,15 +128,17 @@ def road_areas(
     """Return the supply point of each node: the one nearest along the distribution lines.
 
     The distribution lines are the ``edges`` at or below ``max_radial_line_voltage_kv`` (``model_v_nom_kv``),
-    measured by ``length_km``. A node that they do not join to any of the supply ``points`` takes the supply
-    point nearest in a straight line on its island. One row per node, indexed by ``bus_id``: ``area_bus_id``
-    and ``reached`` (whether the distribution lines join the node to its supply point). Warns when they join fewer
-    than ``MIN_JOINED_SHARE`` of the nodes, as when the setting is below the voltage of the distribution lines.
+    other than those the network marks as out of service (``in_service`` false), measured by ``length_km``. A node
+    that they do not join to any of the supply ``points`` takes the supply point nearest in a straight line on its
+    island. One row per node, indexed by ``bus_id``: ``area_bus_id`` and ``reached`` (whether the distribution lines
+    join the node to its supply point). Warns when they join fewer than ``MIN_JOINED_SHARE`` of the nodes, as when
+    the setting is below the voltage of the distribution lines.
     """
     bus_ids = nodes["bus_id"].astype(str).to_numpy()
     position = pd.Series(np.arange(len(bus_ids)), index=bus_ids)
     lines = edges[edges["model_v_nom_kv"].astype(float) <= max_radial_line_voltage_kv]
     lines = lines[lines["bus0"].astype(str).isin(position.index) & lines["bus1"].astype(str).isin(position.index)]
+    lines = lines[~given_in_service(lines).eq(False)]
     end0 = position[lines["bus0"].astype(str)].to_numpy()
     end1 = position[lines["bus1"].astype(str)].to_numpy()
     pairs = pd.DataFrame(
@@ -312,7 +317,8 @@ def build_demand_shares(
     nodes = gpd.read_parquet(nodes_path)
     if "bus_id" not in nodes or "kind" not in nodes:
         raise ValueError("nodes layer must contain bus_id and kind")
-    edges = pd.read_parquet(edges_path, columns=["bus0", "bus1", "model_v_nom_kv", "length_km"])
+    columns = ["bus0", "bus1", "model_v_nom_kv", "length_km", "in_service"]
+    edges = pd.read_parquet(edges_path, columns=[name for name in columns if name in pq.read_schema(edges_path).names])
     rasters = {"population": Path(population_path), "nightlights": Path(nightlights_path)}
     levels = pd.read_csv(demand_levels_path, comment="#")
     missing_columns = {"level", "island", "demand_mw"} - set(levels.columns)

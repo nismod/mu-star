@@ -84,3 +84,29 @@ def test_a_failure_starts_from_the_supply_with_nothing_failed():
 
     assert table.at["l13", "unmet_peak_mw"] == pytest.approx(20.0)
     assert table.at["l13", "unmet_average_mw"] == pytest.approx(20.0)
+
+
+def test_lines_the_network_marks_as_out_of_service_stay_open():
+    network, weights = _feeders()
+    demand = {"peak": pd.Series({"mauritius": 100.0}), "average": pd.Series({"mauritius": 50.0})}
+    network.lines["in_service"] = None
+    network.lines.loc["l13", "in_service"] = False  # a normally open point
+    network.lines.loc["l12", "in_service"] = True
+
+    table, _, _ = distribution_failures(
+        network.lines, network.generators, weights, demand, grid_forming_carriers=GRID_FORMING_CARRIERS
+    )
+
+    # With l13 open, S feeds d3 and d4 through l12 and l23.
+    assert table["unmet_peak_mw"].to_dict() == pytest.approx(
+        {"l12": 50.0, "l13": 0.0, "l23": 40.0, "l34": 20.0, "tie": 0.0}
+    )
+    assert table["in_service"].to_dict() == {"l12": True, "l13": False, "l23": True, "l34": True, "tie": False}
+    # The network gives the state of l12 and l13; the analysis sets the others'.
+    assert table["inferred_in_service"].to_dict() == {
+        "l12": False,
+        "l13": False,
+        "l23": True,
+        "l34": True,
+        "tie": True,
+    }

@@ -54,6 +54,7 @@ def _network():
             "x": [1.0, 1.0, 1.0],
             "s_nom": [50.0, 50.0, 5.0],
             "source": ["provided_transmission", "provided_transmission", "osm"],
+            "inferred": [False, False, True],  # the road line is estimated, as the build marks it
         },
         index=["ceb_ab", "ceb_bc", "road_ab"],
     )
@@ -274,11 +275,13 @@ def test_build_criticality_writes_the_tables_and_metadata(tmp_path):
         "asset_type",
         "name",
         "island",
+        "inferred",
         "line_ids",
         "unmet_mwh_per_day",
         "unmet_peak_mw",
         "unmet_peak_due_to_ratings_mw",
         "in_service",
+        "inferred_in_service",
         "method",
     ]
     assert summary.groupby(["asset_type", "method"]).size().to_dict() == {
@@ -302,6 +305,10 @@ def test_build_criticality_writes_the_tables_and_metadata(tmp_path):
     road = summary.loc["road_ab"]
     assert (road["unmet_peak_mw"], road["in_service"]) == (0.0, False)
     assert math.isnan(road["unmet_peak_due_to_ratings_mw"])
+    # The network marks the road line as estimated and gives no line's state, so the analysis set every line's.
+    assert summary["inferred"].to_dict() == {asset: asset == "road_ab" for asset in summary.index}
+    assert summary.loc[["R1", "R2", "road_ab"], "inferred_in_service"].tolist() == [True, True, True]
+    assert summary.loc[["SUB_A", "thermal_a"], "inferred_in_service"].isna().all()
     assert summary.loc[summary["method"].eq("power_flow"), "in_service"].all()
     by_area = pd.read_csv(outputs.by_area)
     assert list(by_area.columns) == ["asset_id", "area_bus_id", "area_name", "unmet_mwh_per_day", "unmet_peak_mw"]
@@ -460,3 +467,17 @@ def test_a_substation_on_an_island_that_is_one_bus_takes_out_its_own_demand_and_
     # Losing B loses B's own 20 MW. Losing A also loses Mauritius's only thermal plant, and the solar farm at C cannot
     # run alone.
     assert summary.set_index("asset_id")["unmet_peak_mw"].to_dict() == pytest.approx({"SUB_A": 60.0, "SUB_B": 20.0})
+
+
+def test_lines_the_network_marks_as_out_of_service_carry_no_flow():
+    network = _network()
+    network.lines["in_service"] = [True, False, None]  # B - C is open; the road line's state is not given
+
+    model = transmission_model(network, SUPPLY_POINT_ISLANDS, line_circuits=_line_circuits())
+
+    assert list(model.lines.index) == ["ceb_ab"]
+    assert "hv::C" in model.buses.index  # the open line's bus stays, cut off
+    # C is cut off with only its solar farm, which cannot run alone.
+    assert unmet_demand(model, _demand())["bus::SUB_C"] == pytest.approx(30.0)
+    assets = failure_assets(model, network, _line_circuits()).set_index("asset_id")
+    assert assets.at["R1", "inferred_in_service"] == False  # noqa: E712, the network gives A - B's state

@@ -1,13 +1,14 @@
 """Unmet demand when one distribution line fails, from the connectivity of the network (N-1 criticality).
 
-The distribution lines, those at or below ``max_radial_line_voltage_kv``, are in radial operation, the normal
-operation of distribution networks. Each supply point feeds the nodes of its service area (``area_bus_id`` in
-``service_weights_nodes.csv``) along the shortest paths through the area's lines; the area's other lines and the
-lines between areas are open (``in_service`` is false). A failed line cuts off the nodes downstream of it until it is
-repaired: switching, which could restore supply to some of them through another path, is not modelled. A part cut
-off keeps supply only from a plant of a ``grid_forming_carriers`` type (thermal, hydro) within it, up to the plant's
-capacity. The lines that the build adds from a substation or plant to the nearest road (connections, with a
-``source`` ending in ``_anchor``) fail with the substation or plant, not separately.
+The distribution lines, those at or below ``max_radial_line_voltage_kv``, are in radial operation, the normal operation
+of distribution networks. Each supply point feeds the nodes of its service area (``area_bus_id`` in
+``service_weights_nodes.csv``) along the shortest paths through the area's lines; the area's other lines and the lines
+between areas are open (``in_service`` is false), as are the lines the network marks as out of service (``in_service``
+false), such as the utility's normally open points. A failed line cuts off the nodes downstream of it until it is
+repaired: switching, which could restore supply to some of them through another path, is not modelled. A part cut off
+keeps supply only from a plant of a ``grid_forming_carriers`` type (thermal, hydro) within it, up to the plant's
+capacity. The lines that the build adds from a substation or plant to the nearest road (connections, with a ``source``
+ending in ``_anchor``) fail with the substation or plant, not separately.
 
 Without switching, a power flow would give the same unmet demand: in radial operation, a failure cuts off the nodes
 downstream of the failed line and can only reduce the flows on the lines that remain in service.
@@ -19,6 +20,15 @@ from __future__ import annotations
 
 import networkx as nx
 import pandas as pd
+
+
+def given_in_service(lines: pd.DataFrame) -> pd.Series:
+    """Return each line's ``in_service`` where the network gives it (true, or false for a normally open line), and
+    None where it does not."""
+    if "in_service" not in lines:
+        return pd.Series(None, index=lines.index, dtype=object)
+    return lines["in_service"].astype(object).where(lines["in_service"].notna(), None)
+
 
 # What a line in service cuts off when it fails: the nodes' share of their island's demand, the capacity of their
 # plants (MW), and whether one of those plants can supply a part cut off (``grid_forming_carriers``).
@@ -71,19 +81,21 @@ def distribution_failures(
 ) -> tuple[pd.DataFrame, dict[str, float], dict[str, int]]:
     """Return the unmet demand (MW) when each distribution line fails, with the distribution lines in radial operation.
 
-    ``lines`` are the network's distribution lines (``bus0``, ``bus1``, ``length`` and ``source``) and ``plants`` its
-    generators (``bus``, ``p_nom`` and ``carrier``). A line whose ``source`` ends in ``_anchor`` is a connection that
-    the build adds from a substation or plant to the nearest road: it fails with the substation or plant, not alone.
-    ``node_weights`` is ``service_weights_nodes.csv``; ``island_demand`` maps each level to each island's demand
-    (MW); ``supplied_share`` maps each level to the share of each area's demand (by ``area_bus_id``) supplied with
-    nothing failed (one where not given). Returns one row per distribution line other than a connection, indexed by
-    line_id, with ``area_bus_id`` (empty for a line between areas), ``island``, ``in_service`` (false for an open
-    line, which cuts off nothing) and ``unmet_<level>_mw``; the demand of nodes not joined to their supply point,
-    unmet with nothing failed (MW per level); and counts of lines.
+    ``lines`` are the network's distribution lines (``bus0``, ``bus1``, ``length``, ``source`` and, if the network gives
+    it, ``in_service``) and ``plants`` its generators (``bus``, ``p_nom`` and ``carrier``). A line whose ``source`` ends
+    in ``_anchor`` is a connection that the build adds from a substation or plant to the nearest road: it fails with the
+    substation or plant, not alone. ``node_weights`` is ``service_weights_nodes.csv``; ``island_demand`` maps each level
+    to each island's demand (MW); ``supplied_share`` maps each level to the share of each area's demand (by
+    ``area_bus_id``) supplied with nothing failed (one where not given). Returns one row per distribution line other
+    than a connection, indexed by line_id, with ``area_bus_id`` (empty for a line between areas), ``island``,
+    ``in_service`` (false for an open line, which cuts off nothing), ``inferred_in_service`` (the analysis, not the
+    network, set ``in_service``) and ``unmet_<level>_mw``; the demand of nodes not joined to their supply point, unmet
+    with nothing failed (MW per level); and counts of lines.
     """
     supplied_share = supplied_share or {level: pd.Series(dtype=float) for level in island_demand}
     source = lines["source"].astype(str) if "source" in lines else pd.Series("", index=lines.index)
     connection = source.str.endswith("_anchor")
+    state = given_in_service(lines)
     nodes = node_weights.assign(bus_id=node_weights["bus_id"].astype(str)).set_index("bus_id")
     area = nodes["area_bus_id"].astype(str)
     plant_bus = plants["bus"].astype(str)
@@ -107,9 +119,8 @@ def distribution_failures(
 
     cut_parts, not_joined = [], {level: 0.0 for level in island_demand}
     for supply_point, members in nodes.groupby(area):
-        cut, weight_not_joined = _area_failures(
-            lines[line_area.eq(supply_point)], supply_point, node_values.loc[members.index]
-        )
+        area_lines = lines[line_area.eq(supply_point) & ~state.eq(False)]
+        cut, weight_not_joined = _area_failures(area_lines, supply_point, node_values.loc[members.index])
         island = str(members["island"].iloc[0])
         for level, demand in island_demand.items():
             supplied = float(supplied_share[level].get(supply_point, 1.0))
@@ -122,6 +133,8 @@ def distribution_failures(
     table["island"] = lines["bus0"].map(nodes["island"]).reindex(table.index)
     cut = cut.reindex(table.index)
     table["in_service"] = cut["service_weight"].notna()
+    given = state.reindex(table.index)
+    table["inferred_in_service"] = ~(given.notna() & given.eq(table["in_service"]))
     kept = cut["plant_capacity_mw"].fillna(0.0).where(cut["has_grid_forming_plant"].eq(True), 0.0)
     for level, demand in island_demand.items():
         supplied = table["area_bus_id"].map(supplied_share[level]).fillna(1.0)

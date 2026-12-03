@@ -87,8 +87,10 @@ vulnerability curve; the analysis gives the consequence for supply if it does.
 It analyses the network set by `criticality.network` in
 `config/energy/energy.yaml`, `inferred-provided-<region>` by default, and runs
 the same way on any network: where the network gives a value the analysis
-needs, such as a line's rating, the analysis uses it, and where it does not, a
-default fills the gap. The outputs mark which values are defaults.
+needs, such as a line's rating or whether a line is in service, the analysis
+uses it, and where it does not, a default fills the gap. The outputs mark the
+components that the network marks as estimated (`inferred`) and the values that
+are defaults (`inferred_rating` and `inferred_in_service`).
 
 The rule `compute_energy_criticality` uses two methods, one for each part of
 the network:
@@ -134,13 +136,14 @@ an hour on one core, as estimated from its numbers of buses and failures
 
 For each failure, a linear optimal power flow (PyPSA) on the transmission lines
 and the transformers between them supplies as much demand as the remaining
-network allows. The distribution lines are left out: the demand of each
-substation's service area, from the demand shares above, sits on the
-substation's 66 kV bus, as do the plants assigned to the substation. Rodrigues,
-which has no CEB lines, is a single bus with all its plants and demand. The
-demand the power flow cannot supply is the unmet demand: demand minus supply,
-at each substation. On Rodrigues, the unmet demand of the single bus is split
-between the power stations' areas in proportion to their demand.
+network allows. A transmission line that the network marks as out of service
+(`in_service` false) carries no flow. The distribution lines are left out: the
+demand of each substation's service area, from the demand shares above, sits on
+the substation's 66 kV bus, as do the plants assigned to the substation.
+Rodrigues, which has no CEB lines, is a single bus with all its plants and
+demand. The demand the power flow cannot supply is the unmet demand: demand
+minus supply, at each substation. On Rodrigues, the unmet demand of the single
+bus is split between the power stations' areas in proportion to their demand.
 
 A failed substation takes its buses out of the network, at every voltage, with
 the lines, transformers and plants connected to them, so the demand of its
@@ -178,23 +181,24 @@ names table, substations keep their ids.
 #### Connectivity
 
 The rule fails each distribution line with the distribution network in radial
-operation, the normal operation of distribution networks: each substation
-feeds its service area along the shortest paths through the area's lines, so
-that each node has one path to its substation, and the area's other lines and
-the lines between areas are open. On Mauritius, 4,116 km of the estimated
-network's 5,942 km are in service. Built along every road, the estimated
-network has 11,929 independent loops on Mauritius, about one for each block of
-streets: radial operation opens one line in each loop, and 17 more to split
-the network into the island's 18 service areas. A failed line cuts off the
-nodes downstream of it until it is repaired, and the demand the power flow supplies to them
-with nothing failed is unmet, less what a thermal or hydro plant among them
-can supply. Switching, by which an operator can restore supply to some of
-those nodes through another path before the repair, is not modelled. The
-connections that the build adds between a substation or plant and the nearest
-road are not failed separately: they fail with their substation or plant. The
-nodes of the distribution network are not failed either: each node is fed by
-one line in service, and the node's failure would cut off the same nodes as
-that line's failure.
+operation, the normal operation of distribution networks: each substation feeds
+its service area along the shortest paths through the area's lines, so that
+each node has one path to its substation, and the area's other lines and the
+lines between areas are open, as are the lines the network marks as out of
+service, such as a utility's normally open points. On Mauritius, 4,116 km of
+the estimated network's 5,942 km are in service. Built along every road, the
+estimated network has 11,929 independent loops on Mauritius, about one for each
+block of streets: radial operation opens one line in each loop, and 17 more to
+split the network into the island's 18 service areas. A failed line cuts off
+the nodes downstream of it until it is repaired, and the demand the power flow
+supplies to them with nothing failed is unmet, less what a thermal or hydro
+plant among them can supply. Switching, by which an operator can restore supply
+to some of those nodes through another path before the repair, is not modelled.
+The connections that the build adds between a substation or plant and the
+nearest road are not failed separately: they fail with their substation or
+plant. The nodes of the distribution network are not failed either: each node
+is fed by one line in service, and the node's failure would cut off the same
+nodes as that line's failure.
 
 #### Results
 
@@ -369,9 +373,13 @@ for every failure with the default ratings.
     the part of `unmet_peak_mw` due to the ratings of lines and transformers,
     empty for a distribution line; `in_service`, false for a distribution line
     that radial operation leaves open; `method`, `power_flow` or
-    `connectivity`; and `line_ids`, the network's lines that make up a
-    transmission line, or the distribution line itself. A distribution line's
-    `asset_id` is its `line_id` in the network's edges layer;
+    `connectivity`; `line_ids`, the network's lines that make up a transmission
+    line, or the distribution line itself; `inferred`, true where the network
+    marks the component as estimated, as it marks the distribution lines of the
+    inferred networks; and, for a line, `inferred_in_service`, true where the
+    analysis, not the network, set whether the line is in service. A
+    distribution line's `asset_id` is its `line_id` in the network's edges
+    layer;
   - `criticality_by_area.csv`: one row for each failure and each service
     area left with unmet demand, with the same two quantities; a distribution
     line has one row, for its own area, and neither table lists the nodes it

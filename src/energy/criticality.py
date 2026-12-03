@@ -22,6 +22,7 @@ below it are distribution lines in radial operation: each is failed in turn from
   its own. A failed substation takes its transmission bus with it, and the buses that transformers join to that bus;
   on an island that is one bus, it takes its own demand and plants. Transformers between the transmission and
   distribution networks fail with their substation.
+- Lines the network marks as out of service (``in_service`` false) are open, left out of the power flow.
 - After a failure, lines and transformers can carry up to their full rating: each failure is modelled, so no margin is
   kept for failures left out.
 - A supply point's demand is its share of its island's peak or average demand (``energy.demand``).
@@ -39,9 +40,11 @@ part due to the ratings. A distribution line's failure starts from the supply th
 with nothing failed.
 
 ``criticality.csv`` has a row for each component, with the ``method`` that gave it (``power_flow`` or
-``connectivity``). The power flow is meant for the transmission network in meshed operation, so
-``transmission_lines`` stops with an error when ``max_radial_line_voltage_kv`` puts lines of the estimated
-distribution network into it.
+``connectivity``) and two markers of what the analysis assumed: ``inferred``, where the network marks the component
+as estimated rather than taken from data, and, for a line, ``inferred_in_service``, where the analysis, not the
+network, set whether the line is in service. The power flow is meant for the transmission network in meshed
+operation, so ``transmission_lines`` stops with an error when ``max_radial_line_voltage_kv`` puts lines of the
+estimated distribution network into it.
 """
 
 from __future__ import annotations
@@ -57,7 +60,7 @@ import numpy as np
 import pandas as pd
 import pypsa
 
-from energy.connectivity import distribution_failures
+from energy.connectivity import distribution_failures, given_in_service
 from energy.demand import DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV
 
 logger = logging.getLogger(__name__)
@@ -74,11 +77,34 @@ HOURS_PER_DAY = 24
 LEVELS = ("peak", "average")
 QUANTITIES = ("unmet_mwh_per_day", "unmet_peak_mw")
 ASSET_TYPES = ("substation", "transmission_line", "transmission_transformer", "plant", "distribution_line")
-# What each failure of the power flow takes out (see failure_assets).
-FAILURE_COLUMNS = ("asset_id", "asset_type", "name", "island", "lines", "transformers", "buses", "plants", "points")
-# The build's sources for the lines of the estimated distribution network. The lines it adds from substations and
-# plants to the roads have a source ending in "_anchor".
-ESTIMATED_SOURCES = ("osm", "precomputed")
+# Each component of the power flow, its markers and what its failure takes out (see failure_assets).
+FAILURE_COLUMNS = (
+    "asset_id",
+    "asset_type",
+    "name",
+    "island",
+    "inferred",
+    "inferred_in_service",
+    "lines",
+    "transformers",
+    "buses",
+    "plants",
+    "points",
+)
+CRITICALITY_COLUMNS = (
+    "asset_id",
+    "asset_type",
+    "name",
+    "island",
+    "inferred",
+    "line_ids",
+    "unmet_mwh_per_day",
+    "unmet_peak_mw",
+    "unmet_peak_due_to_ratings_mw",
+    "in_service",
+    "inferred_in_service",
+    "method",
+)
 # Time of one solve of the power flow on one core of an Apple M1 Max laptop, timed on made-up meshed networks: 4 s
 # at 1,000 buses, 23 s at 3,000 and 6 minutes at 10,000, so about the 1.9th power of the number of buses.
 SECONDS_PER_SOLVE_AT_1000_BUSES = 4.0
@@ -127,6 +153,13 @@ def read_line_circuits(path: Path) -> pd.DataFrame:
     return table.set_index("line_id")
 
 
+def _inferred(table: pd.DataFrame) -> pd.Series:
+    """Return whether the network marks each row as estimated rather than taken from data (its ``inferred`` column;
+    false where it has none)."""
+    flags = table["inferred"] if "inferred" in table else pd.Series(False, index=table.index)
+    return flags.where(flags.notna(), False).astype(bool)
+
+
 def is_transmission_line(network: pypsa.Network, max_radial_line_voltage_kv: float) -> pd.Series:
     """Return, for each line of ``network``, whether it is a transmission line: above ``max_radial_line_voltage_kv``
     at either end. The others are distribution lines."""
@@ -137,12 +170,12 @@ def is_transmission_line(network: pypsa.Network, max_radial_line_voltage_kv: flo
 
 
 def transmission_lines(network: pypsa.Network, max_radial_line_voltage_kv: float) -> pd.DataFrame:
-    """Return the lines of the power flow, those above ``max_radial_line_voltage_kv``, with their nominal voltage
-    (``v_nom``, kV).
+    """Return the transmission lines, those above ``max_radial_line_voltage_kv``, with their nominal voltage
+    (``v_nom``, kV): the lines of the power flow, and those the network marks as out of service.
 
     The power flow is meant for the transmission network in meshed operation. Raises ValueError when a line joins
     buses of two voltages, or when ``max_radial_line_voltage_kv``, set below the voltage of the distribution lines,
-    puts lines of the estimated distribution network into it.
+    puts lines of the estimated distribution network (``inferred``) into it.
     """
     lines = network.lines[is_transmission_line(network, max_radial_line_voltage_kv)]
     voltage0 = lines["bus0"].map(network.buses["v_nom"]).astype(float)
@@ -150,8 +183,7 @@ def transmission_lines(network: pypsa.Network, max_radial_line_voltage_kv: float
     setting = f"max_radial_line_voltage_kv ({max_radial_line_voltage_kv:g} kV)"
     if not np.allclose(voltage0, voltage1):
         raise ValueError(f"a line above {setting} joins buses of different voltages")
-    source = lines["source"].astype(str) if "source" in lines else pd.Series("", index=lines.index)
-    estimated = int((source.isin(ESTIMATED_SOURCES) | source.str.endswith("_anchor")).sum())
+    estimated = int(_inferred(lines).sum())
     if estimated:
         raise ValueError(
             f"{setting} puts {estimated:,} of the estimated distribution network's lines into the power flow, which "
@@ -326,6 +358,8 @@ def transmission_model(
         plant: model_bus(bus, str(buses.at[bus, "region"]), f"plant {plant}")
         for plant, bus in network.generators["bus"].astype(str).items()
     }
+    # A line the network marks as out of service carries no flow; its buses stay in the model.
+    in_service = meshed[~given_in_service(meshed).eq(False)]
     # An island without lines is one bus, at the voltage of its supply points; with no lines on it, the
     # voltage does not enter the power flow.
     island_buses = sorted({bus for bus in supply_bus.values() if bus.startswith("island::")})
@@ -340,7 +374,7 @@ def transmission_model(
     ).rename_axis("bus_id")
     return TransmissionModel(
         pd.concat([model_buses, island_rows]).rename_axis("bus"),
-        _line_parameters(network, meshed, line_circuits, line_types, ends),
+        _line_parameters(network, in_service, line_circuits, line_types, ends),
         transformers[["bus0", "bus1", "s_nom", "x"]].astype({"bus0": str, "bus1": str, "s_nom": float, "x": float}),
         network.generators[["p_nom", "carrier"]].assign(bus=pd.Series(plant_bus))[["bus", "p_nom", "carrier"]],
         supply_points,
@@ -486,7 +520,9 @@ def _failure(
     asset_type: str,
     name: str,
     island: str,
+    inferred: bool,
     *,
+    inferred_in_service: bool | None = None,
     lines: tuple[str, ...] = (),
     transformers: tuple[str, ...] = (),
     buses: tuple[str, ...] = (),
@@ -494,7 +530,8 @@ def _failure(
     points: tuple[str, ...] = (),
 ) -> dict:
     """Return one row of ``failure_assets``."""
-    return dict(zip(FAILURE_COLUMNS, (asset_id, asset_type, name, island, lines, transformers, buses, plants, points)))
+    values = (asset_id, asset_type, name, island, inferred, inferred_in_service, lines, transformers, buses, plants)
+    return dict(zip(FAILURE_COLUMNS, (*values, points)))
 
 
 def failure_assets(
@@ -503,7 +540,9 @@ def failure_assets(
     """Return the components to fail in the power flow: substations, transmission lines (one per route),
     transformers and plants.
 
-    Columns: ``asset_id``, ``asset_type``, ``name``, ``island``, and what each failure takes out: ``lines``,
+    Columns: ``asset_id``, ``asset_type``, ``name``, ``island``; the markers ``inferred`` (the network marks the
+    component, or a segment of the line, as estimated) and, for a transmission line, ``inferred_in_service`` (the
+    network does not give every segment's ``in_service``); and what each failure takes out: ``lines``,
     ``transformers``, ``buses``, ``plants`` and supply ``points``. A substation takes out its transmission bus and the
     buses that transformers join to it; on an island that is one bus, it takes out its own demand and plants. A
     substation, a transformer and a plant take the ``name`` the network gives them, and a transmission line the
@@ -511,6 +550,9 @@ def failure_assets(
     """
     kind = network.buses["kind"].astype(str)
     names = bus_names(network)
+    bus_inferred = _inferred(network.buses)
+    line_inferred = _inferred(network.lines)
+    state_given = given_in_service(network.lines).notna()
     plant_bus = network.generators["bus"].astype(str)
     joined = nx.Graph()
     joined.add_edges_from(zip(model.transformers["bus0"], model.transformers["bus1"]))
@@ -524,29 +566,38 @@ def failure_assets(
             buses = nx.node_connected_component(joined, point["bus"]) if point["bus"] in joined else {point["bus"]}
             takes_out = {"buses": tuple(sorted(buses))}
         asset_id = str(network.buses.at[bus_id, "asset_id"])
-        rows.append(_failure(asset_id, "substation", names[bus_id], point["island"], **takes_out))
+        rows.append(_failure(asset_id, "substation", names[bus_id], point["island"], bus_inferred[bus_id], **takes_out))
     ends = line_circuits["ends"] if line_circuits is not None and "ends" in line_circuits else pd.Series(dtype=str)
     for route, block in model.lines.groupby("route", sort=True):
         route_ends = ends.reindex(block.index).dropna()
         name = str(route_ends.iloc[0]) if len(route_ends) else route
         island = model.buses.at[block["bus0"].iloc[0], "island"]
-        rows.append(_failure(route, "transmission_line", name, island, lines=tuple(block.index)))
-    transformer_names = _names(network.transformers, "name")
-    for transformer, row in model.transformers.iterrows():
-        island = model.buses.at[row["bus0"], "island"]
+        inferred = line_inferred[block.index].any()
+        inferred_in_service = not state_given[block.index].all()
         rows.append(
             _failure(
-                transformer,
-                "transmission_transformer",
-                transformer_names[transformer],
+                route,
+                "transmission_line",
+                name,
                 island,
-                transformers=(transformer,),
+                inferred,
+                inferred_in_service=inferred_in_service,
+                lines=tuple(block.index),
             )
         )
+    transformer_names = _names(network.transformers, "name")
+    transformer_inferred = _inferred(network.transformers)
+    for transformer, row in model.transformers.iterrows():
+        island = model.buses.at[row["bus0"], "island"]
+        name, inferred = transformer_names[transformer], transformer_inferred[transformer]
+        rows.append(
+            _failure(transformer, "transmission_transformer", name, island, inferred, transformers=(transformer,))
+        )
     plant_names = _names(network.generators, "name")
+    plant_inferred = _inferred(network.generators)
     for plant, row in model.plants.iterrows():
         island = model.buses.at[row["bus"], "island"]
-        rows.append(_failure(plant, "plant", plant_names[plant], island, plants=(plant,)))
+        rows.append(_failure(plant, "plant", plant_names[plant], island, plant_inferred[plant], plants=(plant,)))
     return pd.DataFrame(rows, columns=list(FAILURE_COLUMNS))
 
 
@@ -615,12 +666,12 @@ def power_flow_failures(
     """Fail each component of the power flow (``assets``, from ``failure_assets``) at peak and at average demand (MW
     per supply point).
 
-    Returns one row per component with ``line_ids``, ``unmet_mwh_per_day`` (the unmet demand at average demand over
-    24 hours), ``unmet_peak_mw`` and ``unmet_peak_due_to_ratings_mw`` (the part of ``unmet_peak_mw`` due to the
-    ratings of lines and transformers); the two unmet quantities by component and service area (``area_bus_id``),
-    where either is above zero; and the unmet demand at each supply point with nothing failed, by level (MW). When
-    demand is unmet with nothing failed, a component's areas can add up to more than its total, since a failure can
-    move the shortfall from one area to another.
+    Returns one row per component with the markers of ``failure_assets``, ``line_ids``, ``unmet_mwh_per_day`` (the unmet
+    demand at average demand over 24 hours), ``unmet_peak_mw`` and ``unmet_peak_due_to_ratings_mw`` (the part of
+    ``unmet_peak_mw`` due to the ratings of lines and transformers); the two unmet quantities by component and service
+    area (``area_bus_id``), where either is above zero; and the unmet demand at each supply point with nothing failed,
+    by level (MW). When demand is unmet with nothing failed, a component's areas can add up to more than its total,
+    since a failure can move the shortfall from one area to another.
     """
     carriers = {"grid_forming_carriers": grid_forming_carriers}
     at_peak, peak_totals, nothing_failed_peak = _failures(model, assets, peak, **carriers)
@@ -629,7 +680,7 @@ def power_flow_failures(
     leaving_unmet = assets[assets["asset_id"].map(peak_totals).gt(TOLERANCE_MW)]
     _, unrated_totals, _ = _failures(model, leaving_unmet, peak, with_ratings=False, **carriers)
 
-    summary = assets[["asset_id", "asset_type", "name", "island"]].copy()
+    summary = assets[["asset_id", "asset_type", "name", "island", "inferred", "inferred_in_service"]].copy()
     summary["line_ids"] = assets["lines"].map(" ".join)
     summary["unmet_mwh_per_day"] = summary["asset_id"].map(HOURS_PER_DAY * average_totals)
     summary["unmet_peak_mw"] = summary["asset_id"].map(peak_totals)
@@ -659,9 +710,10 @@ def all_failures(
     lines.
 
     ``substation_weights`` and ``node_weights`` are ``service_weights_substations.csv`` and
-    ``service_weights_nodes.csv``. Returns the rows of ``criticality.csv``, one per component, with ``method``
-    (``power_flow`` or ``connectivity``), ``in_service`` (false for a distribution line left open) and
-    ``unmet_peak_due_to_ratings_mw`` (empty for a distribution line, which the power flow does not include); the rows
+    ``service_weights_nodes.csv``. Returns the rows of ``criticality.csv`` (``CRITICALITY_COLUMNS``), one per
+    component, with ``method`` (``power_flow`` or ``connectivity``), ``in_service`` (false for a distribution line
+    left open) and ``unmet_peak_due_to_ratings_mw`` (empty for a distribution line, which the power flow does not
+    include); the rows
     of ``criticality_by_area.csv``, the two unmet quantities by component and service area (``area_bus_id`` and
     ``area_name``) where either is above zero; and the totals for ``metadata.json``.
     """
@@ -690,15 +742,17 @@ def all_failures(
             "asset_type": "distribution_line",
             "name": lines.index,
             "island": lines["island"].to_numpy(),
+            "inferred": _inferred(network.lines).reindex(lines.index).to_numpy(),
             "line_ids": lines.index,
             "unmet_mwh_per_day": HOURS_PER_DAY * lines["unmet_average_mw"].to_numpy(),
             "unmet_peak_mw": lines["unmet_peak_mw"].to_numpy(),
             "unmet_peak_due_to_ratings_mw": np.nan,
             "in_service": lines["in_service"].to_numpy(dtype=bool),
+            "inferred_in_service": lines["inferred_in_service"].to_numpy(dtype=bool),
             "method": "connectivity",
         }
     )
-    summary = _sorted(pd.concat([power_flow_rows, distribution_rows], ignore_index=True))
+    summary = _sorted(pd.concat([power_flow_rows, distribution_rows], ignore_index=True))[list(CRITICALITY_COLUMNS)]
 
     distribution_by_area = distribution_rows[["asset_id", *QUANTITIES]].assign(
         area_bus_id=lines["area_bus_id"].to_numpy()

@@ -76,6 +76,9 @@ def test_road_areas_follow_the_distribution_lines_not_the_straight_line():
     assert areas["reached"].to_dict() == {"W": True, "E": True, "n": True, "w1": True, "x": False}
     meshed = road_areas(nodes, edges, supply, max_radial_line_voltage_kv=66.0)
     assert meshed.at["n", "area_bus_id"] == "W"
+    # A line the network marks as out of service, a normally open point, joins nothing.
+    edges["in_service"] = [False, None, None]
+    assert road_areas(nodes, edges, supply).at["n", "reached"] == False  # noqa: E712
 
 
 def test_road_areas_warn_when_the_setting_is_below_the_distribution_lines(caplog):
