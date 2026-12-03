@@ -1001,6 +1001,7 @@ def _build_inferred_network(
     if osm_road_envelope.empty:
         raise ValueError(f"The OSM road envelope at {roads_path} is empty")
 
+    islands = {osm.region_slug(member) for member in osm.region_members(region)}
     power_feature_count = 0
     provided_generator_records = 0
     provided_generators = _empty_generators()
@@ -1014,6 +1015,9 @@ def _build_inferred_network(
         power_asset_source = "osm_power"
     else:
         power_assets, provided_generators = _provided_power_assets(input_dir)
+        # Only the provided substations and plants on the islands of the region.
+        power_assets = power_assets[power_assets["region"].astype(str).isin(islands)].reset_index(drop=True)
+        provided_generators = provided_generators[provided_generators["region"].astype(str).isin(islands)]
         provided_generator_records = len(provided_generators)
         methodology = INFERRED_PROVIDED_METHODOLOGY
         power_asset_source = "provided_substations_and_generators"
@@ -1074,10 +1078,10 @@ def _build_inferred_network(
     supported_road_metadata["power_asset_support_count"] = len(power_assets)
     supported_road_metadata["highway_classes"] = _highway_class_breakdown(supported_roads)
 
-    # 3. inferred-provided also gets the CEB 66 kV lines, built as for provided-mauritius.
+    # 3. inferred-provided also gets the CEB 66 kV lines, built as for provided-mauritius, if the region has Mauritius.
     provided_backbone: gpd.GeoDataFrame | None = None
     provided_backbone_edges = 0
-    if source == "inferred-provided":
+    if source == "inferred-provided" and "mauritius" in islands:
         provided_substations, provided_routes, _ = _load_provided_inputs(input_dir)
         provided_topology = derive_provided_topology(
             provided_substations,

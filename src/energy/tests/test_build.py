@@ -458,8 +458,9 @@ def test_build_inferred_provided_uses_only_provided_power_assets(tmp_path):
     assert nodes["model_v_nom_kv"].to_dict() == network.buses["v_nom"].to_dict()
 
 
-def test_build_inferred_provided_connects_an_island_plant_at_its_own_node(tmp_path):
-    input_dir = tmp_path / "processed" / "energy" / "provided"
+def _write_provided_inputs_with_a_rodrigues_plant(input_dir):
+    """Write the provided inputs of ``_write_provided_inputs`` plus a thermal plant on Rodrigues, which has no
+    substation."""
     island_plant = {
         "generator_id": "island-plant",
         "bus_id": None,
@@ -475,6 +476,11 @@ def test_build_inferred_provided_connects_an_island_plant_at_its_own_node(tmp_pa
     generators = pd.read_csv(input_dir / "generators.csv")
     generators["region"] = generators["region"].fillna("mauritius")
     generators.to_csv(input_dir / "generators.csv", index=False)
+
+
+def test_build_inferred_provided_connects_an_island_plant_at_its_own_node(tmp_path):
+    input_dir = tmp_path / "processed" / "energy" / "provided"
+    _write_provided_inputs_with_a_rodrigues_plant(input_dir)
     mauritius_roads, _ = _roads(tmp_path, [(57.5, -20.2), (57.6, -20.2)], "mauritius")
     rodrigues_roads, _ = _roads(tmp_path, [(63.41, -19.68), (63.43, -19.68)], "rodrigues")
     roads = gpd.GeoDataFrame(pd.concat([mauritius_roads, rodrigues_roads], ignore_index=True), crs="EPSG:4326")
@@ -503,6 +509,31 @@ def test_build_inferred_provided_connects_an_island_plant_at_its_own_node(tmp_pa
     assert (
         network.lines["bus0"].eq("asset::island-plant").any() or network.lines["bus1"].eq("asset::island-plant").any()
     )
+
+
+def test_build_inferred_provided_keeps_only_the_substations_plants_and_lines_of_its_region(tmp_path):
+    input_dir = tmp_path / "processed" / "energy" / "provided"
+    _write_provided_inputs_with_a_rodrigues_plant(input_dir)
+    mauritius_roads, mauritius_path = _roads(tmp_path, [(57.5, -20.2), (57.6, -20.2)], "mauritius")
+    rodrigues_roads, rodrigues_path = _roads(tmp_path, [(63.41, -19.68), (63.43, -19.68)], "rodrigues")
+    common = {"input_dir": input_dir, "output_dir": tmp_path / "networks", "max_anchor_distance_m": 20_000}
+
+    mauritius = build_network(
+        "inferred-provided", region="mauritius", roads_path=mauritius_path, nightlight_targets=mauritius_roads, **common
+    )
+    rodrigues = build_network(
+        "inferred-provided", region="rodrigues", roads_path=rodrigues_path, nightlight_targets=rodrigues_roads, **common
+    )
+
+    # Mauritius alone leaves out the Rodrigues plant; Rodrigues alone keeps only that plant, without CEB's substations
+    # and lines.
+    network = pypsa.Network(mauritius.network)
+    assert set(network.generators.index) == {"plant"}
+    assert "asset::island-plant" not in network.buses.index
+    network = pypsa.Network(rodrigues.network)
+    assert set(network.generators.index) == {"island-plant"}
+    assert not network.buses.index.str.startswith("bus::").any()
+    assert not network.lines["source"].eq("provided_transmission").any()
 
 
 def test_build_inferred_provided_keeps_a_generator_without_bus_for_review(tmp_path):
