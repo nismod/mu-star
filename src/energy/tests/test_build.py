@@ -444,6 +444,11 @@ def test_build_inferred_provided_uses_only_provided_power_assets(tmp_path):
     assert network.buses.loc["bus::A::66kv", "kind"] == "transformer"
     assert not network.buses.loc["bus::A::66kv", "is_root"]
     assert not network.lines.index.str.startswith("anchor::A::").any()
+    # The CEB lines come from CEB's map; the roads are estimated.
+    ceb = network.lines["source"].eq("provided_transmission")
+    assert ceb.any()
+    assert not network.lines.loc[ceb, "inferred"].any()
+    assert network.lines.loc[network.lines["source"].eq("osm"), "inferred"].all()
 
 
 def test_build_inferred_provided_connects_an_island_plant_at_its_own_node(tmp_path):

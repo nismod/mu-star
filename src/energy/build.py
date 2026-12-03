@@ -416,7 +416,7 @@ def _graph_line_frame(
                 "v_nom_kv": line_voltage_kv,
                 "length_km": max(float(attrs.get("length_km", 0.0)), 0.001),
                 "s_nom_mva": line_capacity_mva,
-                "inferred": True,
+                "inferred": not is_transmission,
                 "source": line_source,
                 "region": attrs.get("region"),
                 "stage": attrs.get("stage", "connectivity_only"),
