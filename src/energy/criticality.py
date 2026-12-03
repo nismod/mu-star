@@ -1,13 +1,13 @@
-"""Unmet demand when one component fails (N-1 criticality): a linear optimal power flow for the meshed network,
-connectivity below it.
+"""Unmet demand when each component of the network is failed individually in turn (N-1 criticality): a linear optimal
+power flow for the meshed network, connectivity below it.
 
 ``max_radial_line_voltage_kv`` (35 kV by default) splits the network. The lines above it, and the transformers between
 two buses above it, form the transmission network, in meshed operation: each substation, transmission line,
-transmission transformer and power plant is failed in turn and the network is solved as a linear optimal power flow
-(PyPSA, HiGHS) at peak and at average demand, first with nothing failed. The lines and transformers with neither end
-above it form the distribution network, in radial operation: each of its lines and transformers is failed in turn from
-the connectivity of the network (``energy.connectivity``), which without switching gives the same unmet demand as a
-power flow. The power flow:
+transmission transformer and power plant is failed individually in turn and the network is solved as a linear optimal
+power flow (PyPSA, HiGHS) at peak and at average demand, first with nothing failed. The lines and transformers with
+neither end above it form the distribution network, in radial operation: each of its lines and transformers is failed
+individually in turn from the connectivity of the network (``energy.connectivity``), which without switching gives the
+same unmet demand as a power flow. The power flow:
 
 - Buses are the points where the transmission lines and transformers meet, at the voltage the network gives them. A
   supply point's demand, and a plant, sit on the transmission bus that transformers join their bus to: of those
@@ -20,7 +20,7 @@ power flow. The power flow:
   (on Mauritius, ``ceb_line_circuits.csv``) gives each line's route, design voltage and circuits; without one, each
   line has one circuit, designed for the voltage it runs at. The segments of one route fail together; without a
   table, a route is the run of segments between two supply points, plants, transformers or junctions.
-- A transmission transformer has the rating and reactance the network gives it, and fails on its own. A failed
+- A transmission transformer has the rating and reactance the network gives it, and is failed individually. A failed
   substation takes its transmission bus with it, and the buses that transformers join to that bus; on an island that
   is one bus, it takes its own demand and plants. The transformers between the transmission and distribution networks
   fail with their substation.

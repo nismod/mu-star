@@ -1,15 +1,15 @@
-"""Unmet demand when one line or transformer of the distribution network fails, from the connectivity of the network
-(N-1 criticality).
+"""Unmet demand when each line and transformer of the distribution network is failed individually in turn, from the
+connectivity of the network (N-1 criticality).
 
 The distribution network is the lines and transformers with neither end above ``max_radial_line_voltage_kv``. It is in
 radial operation, the normal operation of distribution networks. Each supply point feeds the nodes of its service area
-(``area_bus_id`` in ``service_weights_nodes.csv``) from its substation, along the shortest paths through the area's
-lines and transformers. The substation is the supply point's bus and the buses of the distribution network that
-transformers join to it, such as the 22 kV bus of a 66/22/11 kV substation whose 11 kV bus is the supply point. The
-area's other lines and transformers, and those between areas, are open (``in_service`` is false), as are those the
-network marks as out of service (``in_service`` false), such as the utility's normally open points. A failed line or
-transformer cuts off the nodes downstream of it until it is repaired: switching, which could restore supply to some of
-them through another path, is not modelled. A part cut off keeps supply only from a plant of a
+(``area_bus_id`` in ``service_weights_nodes.csv``) from its substation, along a shortest-path tree (not a minimum
+spanning tree) through the area's lines and transformers. The substation is the supply point's bus and the buses of
+the distribution network that transformers join to it, such as the 22 kV bus of a 66/22/11 kV substation whose 11 kV
+bus is the supply point. The area's other lines and transformers, and those between areas, are open (``in_service`` is
+false), as are those the network marks as out of service (``in_service`` false), such as an operator's normally open
+points. A failed line or transformer cuts off the nodes downstream of it until it is repaired: switching, which could
+restore supply to some of them through another path, is not modelled. A part cut off keeps supply only from a plant of a
 ``grid_forming_carriers`` type (thermal, hydro) within it, up to the plant's capacity. The transformers within a
 substation fail with it, and the lines that the build adds from a substation or plant to the nearest road
 (connections, with a ``source`` ending in ``_anchor``) with the substation or plant: neither fails separately.
@@ -118,7 +118,7 @@ def distribution_failures(
     to each island's demand (MW); ``supplied_share`` maps each level to the share of each area's demand (by
     ``area_bus_id``) supplied with nothing failed (one where not given).
 
-    Returns one row for each line or transformer that fails alone, indexed by its id, with ``area_bus_id`` (empty for
+    Returns one row for each line or transformer failed individually, indexed by its id, with ``area_bus_id`` (empty for
     one between areas), ``island``, ``in_service`` (false for an open one, which cuts off nothing),
     ``inferred_in_service`` (the analysis, not the network, set ``in_service``) and ``unmet_<level>_mw``; the demand of
     the nodes not joined to their substation, unmet with nothing failed (MW per level); and counts of the lines and
