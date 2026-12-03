@@ -7,22 +7,36 @@ channels:
 dependencies:
   - python=3.12
   - pip:
-      - -e .
+      - -e .[dev]
       - nismod-snail
+      - osmium
   - dask
   - geopandas
   - geoviews
   - hatchling
   - hvplot
+  - highspy
   - jupyter
+  - matplotlib
+  - nbstripout
   - netCDF4
   - nbstripout
+  - networkx
   - notebook
-  - numpy
-  - matplotlib
+  - numpy>=1.26,<2
+  - openpyxl
+  - osmnx>=2
+  - pandas>=2,<3
+  - pdoc
+  - plotly>=6
+  - pre-commit
   - pyarrow
+  - pypsa>=0.30,<0.31
   - pytest
+  - scipy
+  - shapely
   - bioconda::snakemake
+  - terracotta==0.9.1
   - tqdm
   - xarray
   - zarr

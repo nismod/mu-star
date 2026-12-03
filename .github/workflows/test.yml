@@ -16,9 +16,16 @@ jobs:
           environment-name: mu-star
           cache-environment: true
 
+      - name: Lint
+        shell: bash -l {0}
+        run: ruff check --output-format=github .
+
+      - name: Check notebooks have no output
+        shell: bash -l {0}
+        run: find -name '*.ipynb' -exec nbstripout --verify --extra-keys "metadata.kernelspec metadata.language_info" {} +
+
       - name: Test with pytest
-        # Use a 'login shell', thereforce sourcing .bashrc, necessary for umamba
+        # Use a login shell so setup-micromamba activates the test environment.
         shell: bash -l {0}
         run: |
-          pytest src/mu_star/tests
-          pytest src/transport/tests
+          pytest -n auto src/
