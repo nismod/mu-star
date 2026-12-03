@@ -1,4 +1,3 @@
-from .model import build_simplified_model, run_simplified
+from .model import build_model, run_model
 
-__all__ = ["build_simplified_model", "run_simplified"]
-
+__all__ = ["build_model", "run_model"]

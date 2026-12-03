@@ -1,11 +1,9 @@
-import json
-
 import pandas as pd
 import pytest
 from pywr.model import Model
 from pywr.recorders import NumpyArrayNodeRecorder
 
-from water import build_simplified_model, run_simplified
+from water import build_model, run_model
 
 DEFAULT_COSTS = [
     {"component": "environmental_mrf", "cost": -100, "priority": 0, "description": "MRF"},
@@ -46,9 +44,7 @@ def _write_water_inputs(
 
     if transfers is not None:
         cols = ["from_basin", "to_basin", "link_name", "max_capacity_m3"]
-        pd.DataFrame(transfers, columns=cols).to_csv(
-            data_dir / "interbasin_transfers.csv", index=False
-        )
+        pd.DataFrame(transfers, columns=cols).to_csv(data_dir / "interbasin_transfers.csv", index=False)
 
 
 def test_unequal_month_lengths_and_leap_year_conversion(tmp_path):
@@ -73,23 +69,17 @@ def test_unequal_month_lengths_and_leap_year_conversion(tmp_path):
         transfers=[],
     )
 
-    basins, schema = build_simplified_model(tmp_path)
+    basins, schema = build_model(tmp_path)
     assert basins == ["A"]
-    assert all("url" in tbl and "data" not in tbl for tbl in schema["tables"].values())
-
-    cal = pd.read_csv(tmp_path / "data" / "calendar_days_in_month.csv")
-    assert cal["days_in_month"].tolist() == [31.0, 29.0, 31.0, 30.0]
-
-    json_path = tmp_path / "Pywr_simplified_model.json"
-    json_path.write_text(json.dumps(schema, indent=2), encoding="utf-8")
-    model = Model.load(str(json_path))
+    assert not (tmp_path / "data" / "calendar_days_in_month.csv").exists()
+    model = Model.load(schema)
     model.check()
     assert model.find_orphaned_parameters() == set()
     inflow_rec = NumpyArrayNodeRecorder(model, model.nodes["catchment_A"])
     model.run()
     assert inflow_rec.data[:, 0].tolist() == pytest.approx([1e6, 1e6, 1e6, 1e6])
 
-    summary = run_simplified(tmp_path).set_index("basin")
+    summary = run_model(tmp_path, tmp_path / "outputs").set_index("basin")
     assert summary.loc["A", "inflow_Mm3_yr"] == pytest.approx(363.0)
     assert summary.loc["A", "demands_delivered_Mm3_yr"] == pytest.approx(240.0)
     assert summary.loc["A", "sea_discharge_Mm3_yr"] == pytest.approx(123.0)
@@ -120,7 +110,7 @@ def test_reservoir_carryover_and_hydropower_spillway(tmp_path):
         transfers=[],
     )
 
-    summary = run_simplified(tmp_path).set_index("basin")
+    summary = run_model(tmp_path, tmp_path / "outputs").set_index("basin")
     row = summary.loc["A"]
     assert row["inflow_Mm3_yr"] == pytest.approx(840.0)
     assert row["municipal_Mm3_yr"] == pytest.approx(210.0)
@@ -147,7 +137,7 @@ def test_interbasin_transfer_capacity_accounting_and_priorities(tmp_path):
         dates=dates,
         basin_params=[
             {
-                "basin": "A",
+                "basin": " a ",
                 "reservoir_capacity_m3": 100e6,
                 "dead_storage_m3": 10e6,
                 "hydropower_max_m3": 60e6,
@@ -163,21 +153,21 @@ def test_interbasin_transfer_capacity_accounting_and_priorities(tmp_path):
                 "initial_storage_m3": 20e6,
             },
         ],
-        inflows={"A": [80e6, 50e6, 0.0, 200e6], "B": [50e6, 10e6, 5e6, 100e6]},
-        municipal={"A": [20e6, 20e6, 30e6, 20e6], "B": [20e6, 20e6, 20e6, 20e6]},
+        inflows={" a_m3 ": [80e6, 50e6, 0.0, 200e6], "B": [50e6, 10e6, 5e6, 100e6]},
+        municipal={"A": [20e6, 20e6, 30e6, 20e6], "b_m3": [20e6, 20e6, 20e6, 20e6]},
         industrial={"A": [10e6, 10e6, 10e6, 10e6], "B": [10e6, 10e6, 10e6, 10e6]},
         irrigation={"A": [10e6, 10e6, 10e6, 10e6], "B": [10e6, 10e6, 10e6, 10e6]},
         transfers=[
             {
-                "from_basin": "A",
-                "to_basin": "B",
+                "from_basin": " a ",
+                "to_basin": " b ",
                 "link_name": "canal_A_to_B",
                 "max_capacity_m3": 20e6,
             }
         ],
     )
 
-    summary = run_simplified(tmp_path).set_index("basin")
+    summary = run_model(tmp_path, tmp_path / "outputs").set_index("basin")
     assert summary.loc["A", "transfer_out_Mm3_yr"] == pytest.approx(90.0)
     assert summary.loc["B", "transfer_in_Mm3_yr"] == pytest.approx(90.0)
     assert summary.loc["A", "transfer_in_Mm3_yr"] == pytest.approx(0.0)
@@ -229,9 +219,71 @@ def test_mrf_shortfall_reliability_and_optional_transfers(tmp_path):
         transfers=None,
     )
 
-    summary = run_simplified(tmp_path).set_index("basin")
+    summary = run_model(tmp_path, tmp_path / "outputs").set_index("basin")
     assert summary.loc["A", "transfer_in_Mm3_yr"] == pytest.approx(0.0)
     assert summary.loc["A", "transfer_out_Mm3_yr"] == pytest.approx(0.0)
     assert summary.loc["A", "mrf_reliability_pct"] == pytest.approx(75.0)
     assert summary.loc["A", "municipal_reliability_pct"] == pytest.approx(75.0)
     assert summary.loc["A", "sea_discharge_Mm3_yr"] == pytest.approx(105.0)
+
+
+@pytest.fixture
+def single_month_inputs(tmp_path):
+    input_dir = tmp_path / "inputs"
+    _write_water_inputs(
+        input_dir,
+        dates=["2020-02-29"],
+        basin_params=[
+            {
+                "basin": "A",
+                "reservoir_capacity_m3": 0.0,
+                "dead_storage_m3": 0.0,
+                "hydropower_max_m3": 0.0,
+                "mrf_target_m3": 0.0,
+                "initial_storage_m3": 0.0,
+            }
+        ],
+        inflows={"A_m3": [29e6]},
+        municipal={"A_m3": [10e6]},
+        industrial={"A_m3": [0]},
+        irrigation={"A_m3": [0]},
+    )
+    return input_dir
+
+
+def test_separate_output_directory_and_optional_json(single_month_inputs, tmp_path):
+    input_dir = single_month_inputs
+    original_inputs = {path: path.read_bytes() for path in input_dir.rglob("*.csv")}
+    output_dir = tmp_path / "results"
+
+    summary = run_model(input_dir, output_dir)
+    assert summary.loc[0, "inflow_Mm3_yr"] == pytest.approx(348)
+    assert summary.loc[0, "municipal_Mm3_yr"] == pytest.approx(120)
+    assert sorted(path.name for path in output_dir.iterdir()) == ["simplified_water_balance_summary.csv"]
+
+    run_model(input_dir, output_dir, export_json=True)
+    model = Model.load(output_dir / "water_model.json")
+    model.run()
+    assert model.recorders["inflow_Mm3_A"].aggregated_value() == pytest.approx(348)
+    assert set(input_dir.iterdir()) == {input_dir / "data"}
+    assert {path: path.read_bytes() for path in input_dir.rglob("*") if path.is_file()} == original_inputs
+
+
+@pytest.mark.parametrize(
+    ("filename", "contents", "error"),
+    [
+        ("inflow_monthly_m3.csv", "date,A_m3\n2020-02-01,0\n2020-04-01,0\n", "contiguous, ordered monthly index"),
+        ("demand_municipal_monthly_m3.csv", "date,B_m3\n2020-02-01,0\n", r"missing \['A'\], unknown \['B'\]"),
+        ("demand_industrial_monthly_m3.csv", "date,A_m3\n2020-03-01,0\n", "must have the same monthly index"),
+        ("demand_irrigation_monthly_m3.csv", "date,A, a_m3 \n2020-02-01,0,0\n", "duplicate basin IDs"),
+        (
+            "interbasin_transfers.csv",
+            "from_basin,to_basin,link_name,max_capacity_m3\nA, b ,canal,10\n",
+            r"unknown to_basin IDs: \['B'\]",
+        ),
+    ],
+)
+def test_validate_inputs(single_month_inputs, filename, contents, error):
+    (single_month_inputs / "data" / filename).write_text(contents, encoding="utf-8")
+    with pytest.raises(ValueError, match=error):
+        build_model(single_month_inputs)
