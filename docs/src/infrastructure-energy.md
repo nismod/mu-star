@@ -39,13 +39,13 @@ the step's folder: the first four write to the model-data pack,
 `data/processed/energy/<model_data>/`, and the last to
 `data/results/energy/<date>-results/`, which takes the date of the pack.
 
-| Step | Rules | Example output, in the pack or the results folder |
+| Step | Rules | Examples of the files written, in the pack or the results folder |
 | --- | --- | --- |
-| 1. Provided data | `prepare_energy_assets` | `provided/generators.csv` |
-| 2. Lit areas | `build_energy_nightlight_composite`, `build_energy_nightlight_targets` | `nightlight/<region>/targets.geoparquet` |
-| 3. Networks | `build_provided_energy_network`, `build_inferred_energy_network` | `networks/<network>/<network>.nc` |
-| 4. Demand shares | `build_energy_demand` | `demand/<network>/service_weights_nodes.csv` |
-| 5. Criticality | `build_energy_criticality` | `criticality/<network>/criticality.csv` |
+| 1. Provided data | `prepare_energy_assets` | `provided/substations.parquet`, `provided/generators.csv` |
+| 2. Lit areas | `build_energy_nightlight_composite`, `build_energy_nightlight_targets` | `nightlight/<region>/viirs-composite.tif`, `nightlight/<region>/targets.geoparquet` |
+| 3. Networks | `build_provided_energy_network`, `build_inferred_energy_network` | `networks/<network>/<network>.nc`, `networks/<network>/lines.csv` |
+| 4. Demand shares | `build_energy_demand` | `demand/<network>/service_areas.geoparquet`, `demand/<network>/service_weights_nodes.csv` |
+| 5. Criticality | `build_energy_criticality` | `criticality/<network>/criticality.csv`, `criticality/<network>/criticality_by_area.csv` |
 
 `<network>` is the name of a network. `<region>` is the `region` setting in
 `config/energy/energy.yaml`, an OpenStreetMap place: `mauritius` (the main
@@ -344,8 +344,12 @@ file whose inputs were copied after it.
 
 As with the other rules in mu-star, ask Snakemake for the file you want, by its
 path, and it runs the rules needed to make it (see the [Developer's
-README](./dev-introduction.md)). The paths start with the data folder, `data`,
-and hold the pack's name and the region from `config/energy/energy.yaml`:
+README](./dev-introduction.md)). Any file a rule writes will do:
+`prepare_energy_assets`, for example, runs when asked for any of the tables it
+writes to the pack's `provided/` folder, such as `generators.csv` or
+`substations.parquet`. The paths start with the data folder, `data`, and hold
+the pack's name and the region from `config/energy/energy.yaml`, as in these
+examples:
 
 ```shell
 MODEL_DATA=$(sed -n 's/^ *model_data: *//p' config/energy/energy.yaml)
