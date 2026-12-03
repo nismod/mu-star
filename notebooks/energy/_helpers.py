@@ -267,7 +267,7 @@ def _geoparquet_dir(name: str) -> Path:
 
 
 def available_networks() -> list[str]:
-    """Return the names of the built networks, e.g. ``["base-mauritius", "inferred-osm-mauritius-rodrigues"]``.
+    """Return the names of the built networks, e.g. ``["provided-mauritius", "inferred-osm-mauritius-rodrigues"]``.
 
     A network is built when its ``geoparquet/`` folder holds the spatial manifest and the node and edge layers.
     """

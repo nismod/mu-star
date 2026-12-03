@@ -51,7 +51,7 @@ its own folder in `data/processed/energy/<model_data>/`:
    into *targets*: lit places that the network must reach.
 3. **Networks** (`networks/<network>/`). Three networks are built, where
    `<region>` is the `region` setting in `config/energy/energy.yaml`:
-   - `base-mauritius`: the CEB network alone, which covers Mauritius only.
+   - `provided-mauritius`: the CEB network alone, which covers Mauritius only.
    - `inferred-osm-<region>`: public data only. The OpenStreetMap power assets
      are connected through the drivable roads within 1 km of a target or an
      asset, and these roads form the estimated distribution network: one line
@@ -306,7 +306,7 @@ MODEL_DATA=$(sed -n 's/^ *model_data: *//p' config/energy/energy.yaml)
 # the network from public data alone; downloads the public data it needs if missing
 snakemake -c1 "data/processed/energy/$MODEL_DATA/networks/inferred-osm-mauritius-rodrigues/inferred-osm-mauritius-rodrigues.nc"
 # the CEB network alone
-snakemake -c1 "data/processed/energy/$MODEL_DATA/networks/base-mauritius/base-mauritius.nc"
+snakemake -c1 "data/processed/energy/$MODEL_DATA/networks/provided-mauritius/provided-mauritius.nc"
 # the combined network, then its demand shares
 snakemake -c1 "data/processed/energy/$MODEL_DATA/networks/inferred-provided-mauritius-rodrigues/inferred-provided-mauritius-rodrigues.nc"
 snakemake -c1 "data/processed/energy/$MODEL_DATA/demand/inferred-provided-mauritius-rodrigues/service_weights_nodes.csv"

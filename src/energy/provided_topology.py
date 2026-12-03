@@ -28,7 +28,7 @@ PROVIDED_ROUTE_JOINS = (
 
 
 @dataclass(frozen=True)
-class DerivedBaseTopology:
+class DerivedProvidedTopology:
     buses: gpd.GeoDataFrame
     lines: gpd.GeoDataFrame
     route_gap_count: int
@@ -355,14 +355,14 @@ def _prune_unserved_route_ends(graph: nx.MultiGraph) -> None:
         graph.remove_nodes_from(leaves)
 
 
-def derive_base_topology(
+def derive_provided_topology(
     snapped_substations: gpd.GeoDataFrame,
     transmission_routes: gpd.GeoDataFrame,
     *,
     route_gap_tolerance_m: float = 75,
     default_voltage_kv: float = 66,
     topology_capacity_mva: float = 10_000,
-) -> DerivedBaseTopology:
+) -> DerivedProvidedTopology:
     """Build the substation and junction buses and the lines of the CEB 66 kV network, in EPSG:4326.
 
     Gaps in the routes are bridged by straight lines (source ``derived_route_gap``); route ends
@@ -451,7 +451,7 @@ def derive_base_topology(
     for number, (node0, node1, _edge_key, attrs) in enumerate(sorted_edges, start=1):
         line_rows.append(
             {
-                "line_id": f"BASE_LINE_{number:03d}",
+                "line_id": f"PROVIDED_LINE_{number:03d}",
                 "bus0": node_ids[node0],
                 "bus1": node_ids[node1],
                 "v_nom_kv": float(attrs["v_nom_kv"]),
@@ -482,7 +482,7 @@ def derive_base_topology(
         max(0, graph.number_of_edges(*tuple(pair)) - 1) for pair in endpoint_pairs if len(pair) == 2
     )
 
-    return DerivedBaseTopology(
+    return DerivedProvidedTopology(
         buses=buses,
         lines=lines,
         route_gap_count=len(gap_connectors),

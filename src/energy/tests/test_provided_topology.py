@@ -3,11 +3,11 @@ import networkx as nx
 import pytest
 from shapely.geometry import LineString, Point
 
-from energy.base_topology import derive_base_topology
 from energy.paths import processed_energy_dir
+from energy.provided_topology import derive_provided_topology
 
 
-def test_base_topology_connects_short_route_gaps_and_keeps_substations():
+def test_provided_topology_connects_short_route_gaps_and_keeps_substations():
     substations = gpd.GeoDataFrame(
         {
             "bus_id": ["A", "B"],
@@ -28,7 +28,7 @@ def test_base_topology_connects_short_route_gaps_and_keeps_substations():
         crs="EPSG:32740",
     )
 
-    result = derive_base_topology(
+    result = derive_provided_topology(
         transmission_routes=routes,
         snapped_substations=substations,
     )
@@ -43,7 +43,7 @@ def test_base_topology_connects_short_route_gaps_and_keeps_substations():
     assert result.lines["source"].eq("derived_route_gap").any()
 
 
-def test_base_topology_uses_station_as_one_three_way_junction():
+def test_provided_topology_uses_station_as_one_three_way_junction():
     substations = gpd.GeoDataFrame(
         {
             "bus_id": ["CENTER", "WEST", "EAST", "NORTH"],
@@ -70,7 +70,7 @@ def test_base_topology_uses_station_as_one_three_way_junction():
         crs="EPSG:32740",
     )
 
-    result = derive_base_topology(substations, routes, route_gap_tolerance_m=75)
+    result = derive_provided_topology(substations, routes, route_gap_tolerance_m=75)
 
     center_lines = result.lines[result.lines["bus0"].eq("CENTER") | result.lines["bus1"].eq("CENTER")]
     assert len(center_lines) == 3
@@ -79,7 +79,7 @@ def test_base_topology_uses_station_as_one_three_way_junction():
     assert result.meaningful_cycle_count == 0
 
 
-def test_base_topology_preserves_distinct_parallel_source_routes():
+def test_provided_topology_preserves_distinct_parallel_source_routes():
     substations = gpd.GeoDataFrame(
         {
             "bus_id": ["A", "B"],
@@ -100,7 +100,7 @@ def test_base_topology_preserves_distinct_parallel_source_routes():
         crs="EPSG:32740",
     )
 
-    result = derive_base_topology(substations, routes)
+    result = derive_provided_topology(substations, routes)
 
     assert len(result.lines) == 2
     assert set(result.lines["source_route_id"]) == {"UPPER", "LOWER"}
@@ -110,7 +110,7 @@ def test_base_topology_preserves_distinct_parallel_source_routes():
     assert result.retained_source_length_km == pytest.approx(result.source_route_length_km)
 
 
-def test_base_topology_keeps_provided_names_and_names_the_others_by_id():
+def test_provided_topology_keeps_provided_names_and_names_the_others_by_id():
     substations = gpd.GeoDataFrame(
         {
             "bus_id": ["SUB_001", "SUB_004"],
@@ -128,7 +128,7 @@ def test_base_topology_keeps_provided_names_and_names_the_others_by_id():
         crs="EPSG:32740",
     )
 
-    result = derive_base_topology(substations, routes)
+    result = derive_provided_topology(substations, routes)
     names = result.buses.set_index("bus_id")["name"]
 
     assert names["SUB_001"] == "SUB_001"
@@ -136,14 +136,14 @@ def test_base_topology_keeps_provided_names_and_names_the_others_by_id():
     assert result.buses["v_nom_kv"].eq(66).all()
 
 
-def test_ceb_base_regression_restores_provided_loops_and_amaury_junction():
+def test_ceb_provided_regression_restores_provided_loops_and_amaury_junction():
     provided = processed_energy_dir() / "provided"
     substation_path = provided / "snapped_substations.parquet"
     route_path = provided / "transmission_routes.parquet"
     if not substation_path.exists() or not route_path.exists():
         pytest.skip("CEB prepared source data is not available")
 
-    result = derive_base_topology(
+    result = derive_provided_topology(
         gpd.read_parquet(substation_path),
         gpd.read_parquet(route_path),
         route_gap_tolerance_m=75,

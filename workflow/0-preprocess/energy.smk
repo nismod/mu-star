@@ -1,6 +1,6 @@
 """Energy rules: build three models of the electricity network.
 
-- base-mauritius: CEB substations, 66 kV lines and power plants.
+- provided-mauritius: CEB substations, 66 kV lines and power plants.
 - inferred-provided-<region>: the same CEB assets plus the estimated
   distribution network (OpenStreetMap roads near lit areas).
 - inferred-osm-<region>: OpenStreetMap substations and power plants plus the
@@ -17,7 +17,7 @@ when missing. If the processed files already exist, for example a pack copied
 or linked from the shared drive, nothing is downloaded or rebuilt.
 
 All networks:  snakemake -c1 build_energy_networks
-One network:   snakemake -c1 data/processed/energy/<model_data>/networks/base-mauritius/base-mauritius.nc
+One network:   snakemake -c1 data/processed/energy/<model_data>/networks/provided-mauritius/provided-mauritius.nc
 
 Setup, commands, method and limitations: docs/src/infrastructure-energy.md.
 """
@@ -120,7 +120,7 @@ CRITICALITY = ENERGY.get("criticality", {})
 MAX_RADIAL_LINE_VOLTAGE_KV = CRITICALITY.get("max_radial_line_voltage_kv", DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV)
 
 # --- Networks -----------------------------------------------------------------
-BASE_NETWORK = ENERGY.get("base_network", {})
+PROVIDED_NETWORK = ENERGY.get("provided_network", {})
 # Optional table of the substations' names, in the incoming folder. prepare_energy_assets names the substations from
 # it, and the networks and the tables made from them carry the names.
 SUBSTATION_NAMES = (
@@ -129,7 +129,7 @@ SUBSTATION_NAMES = (
 INFERRED = ENERGY.get("inferred", {})
 PROVIDED_DIR = f"{PROCESSED_DIR}/provided"
 NETWORKS_DIR = f"{PROCESSED_DIR}/networks"
-BASE_NAME = "base-mauritius"
+PROVIDED_NAME = "provided-mauritius"
 INFERRED_OSM_NAME = f"inferred-osm-{REGION_SLUG}"
 INFERRED_PROVIDED_NAME = f"inferred-provided-{REGION_SLUG}"
 # Output name of build_inferred_energy_network, with its {variant} wildcard.
@@ -221,12 +221,12 @@ rule prepare_energy_assets:
         """
 
 
-rule build_base_energy_network:
+rule build_provided_energy_network:
     """
-    Build base-mauritius from the CEB substations, 66 kV lines and power plants.
+    Build provided-mauritius from the CEB substations, 66 kV lines and power plants.
 
     Test with:
-    snakemake -c1 data/processed/energy/<model_data>/networks/base-mauritius/base-mauritius.nc
+    snakemake -c1 data/processed/energy/<model_data>/networks/provided-mauritius/provided-mauritius.nc
     """
     input:
         buses=f"{PROVIDED_DIR}/snapped_substations.parquet",
@@ -234,34 +234,34 @@ rule build_base_energy_network:
         generators=f"{PROVIDED_DIR}/generators.csv",
         script=ancient("workflow/0-preprocess/energy_build_network.py"),
     output:
-        network=f"{NETWORKS_DIR}/{BASE_NAME}/{BASE_NAME}.nc",
-        metadata=f"{NETWORKS_DIR}/{BASE_NAME}/{BASE_NAME}_metadata.json",
-        spatial_nodes=f"{NETWORKS_DIR}/{BASE_NAME}/geoparquet/{BASE_NAME}-nodes.geoparquet",
-        spatial_edges=f"{NETWORKS_DIR}/{BASE_NAME}/geoparquet/{BASE_NAME}-edges.geoparquet",
-        spatial_manifest=f"{NETWORKS_DIR}/{BASE_NAME}/geoparquet/{BASE_NAME}-spatial-manifest.json",
-        generators=f"{NETWORKS_DIR}/{BASE_NAME}/generators.csv",
-        lines=f"{NETWORKS_DIR}/{BASE_NAME}/lines.csv",
-        validation=f"{NETWORKS_DIR}/{BASE_NAME}/validation.json",
+        network=f"{NETWORKS_DIR}/{PROVIDED_NAME}/{PROVIDED_NAME}.nc",
+        metadata=f"{NETWORKS_DIR}/{PROVIDED_NAME}/{PROVIDED_NAME}_metadata.json",
+        spatial_nodes=f"{NETWORKS_DIR}/{PROVIDED_NAME}/geoparquet/{PROVIDED_NAME}-nodes.geoparquet",
+        spatial_edges=f"{NETWORKS_DIR}/{PROVIDED_NAME}/geoparquet/{PROVIDED_NAME}-edges.geoparquet",
+        spatial_manifest=f"{NETWORKS_DIR}/{PROVIDED_NAME}/geoparquet/{PROVIDED_NAME}-spatial-manifest.json",
+        generators=f"{NETWORKS_DIR}/{PROVIDED_NAME}/generators.csv",
+        lines=f"{NETWORKS_DIR}/{PROVIDED_NAME}/lines.csv",
+        validation=f"{NETWORKS_DIR}/{PROVIDED_NAME}/validation.json",
     params:
         input_dir=PROVIDED_DIR,
         output_dir=NETWORKS_DIR,
         export_root=NETWORKS_DIR,
-        output_name=BASE_NAME,
-        route_gap_tolerance_m=BASE_NETWORK.get("route_gap_tolerance_m", 75),
-        default_voltage_kv=BASE_NETWORK.get("default_voltage_kv", 66),
-        topology_capacity_mva=BASE_NETWORK.get("topology_capacity_mva", 10000),
+        output_name=PROVIDED_NAME,
+        route_gap_tolerance_m=PROVIDED_NETWORK.get("route_gap_tolerance_m", 75),
+        default_voltage_kv=PROVIDED_NETWORK.get("default_voltage_kv", 66),
+        topology_capacity_mva=PROVIDED_NETWORK.get("topology_capacity_mva", 10000),
     shell:
         """
         python {input.script:q} \
-            --source base \
+            --source provided \
             --input-dir {params.input_dir:q} \
             --output-dir {params.output_dir:q} \
             --export-root {params.export_root:q} \
             --output-name {params.output_name:q} \
             --overwrite \
-            --base-route-gap-tolerance-m {params.route_gap_tolerance_m} \
-            --base-default-voltage-kv {params.default_voltage_kv} \
-            --base-topology-capacity-mva {params.topology_capacity_mva}
+            --provided-route-gap-tolerance-m {params.route_gap_tolerance_m} \
+            --provided-default-voltage-kv {params.default_voltage_kv} \
+            --provided-topology-capacity-mva {params.topology_capacity_mva}
         """
 
 
@@ -405,7 +405,7 @@ rule build_inferred_energy_network:
         line_length_tolerance_fraction=INFERRED.get("line_length_tolerance_fraction", 0.10),
         generation_capacity_tolerance_fraction=INFERRED.get("generation_capacity_tolerance_fraction", 0.10),
         nightlight_support_distance_m=NIGHTLIGHT.get("nightlight_support_distance_m", 1000),
-        base_route_gap_tolerance_m=BASE_NETWORK.get("route_gap_tolerance_m", 75),
+        provided_route_gap_tolerance_m=PROVIDED_NETWORK.get("route_gap_tolerance_m", 75),
     shell:
         """
         python {input.script:q} \
@@ -430,7 +430,7 @@ rule build_inferred_energy_network:
             --inferred-reference-line-length-km {params.reference_line_length_km} \
             --line-length-tolerance-fraction {params.line_length_tolerance_fraction} \
             --generation-capacity-tolerance-fraction {params.generation_capacity_tolerance_fraction} \
-            --base-route-gap-tolerance-m {params.base_route_gap_tolerance_m}
+            --provided-route-gap-tolerance-m {params.provided_route_gap_tolerance_m}
         """
 
 
@@ -503,5 +503,5 @@ rule build_energy_networks:
     input:
         [
             f"{ENERGY_DATA_ROOT}/processed/energy/{MODEL_DATA}/networks/{name}/{name}.nc"
-            for name in (BASE_NAME, INFERRED_OSM_NAME, INFERRED_PROVIDED_NAME)
+            for name in (PROVIDED_NAME, INFERRED_OSM_NAME, INFERRED_PROVIDED_NAME)
         ],

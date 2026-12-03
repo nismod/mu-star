@@ -1,4 +1,4 @@
-"""Build and save one network: base-mauritius, inferred-osm-<region> or inferred-provided-<region>.
+"""Build and save one network: provided-mauritius, inferred-osm-<region> or inferred-provided-<region>.
 
 Entry point: ``build_network``, used by the workflow rules and notebooks.
 """
@@ -20,10 +20,6 @@ from shapely.geometry import LineString, Point
 from shapely.ops import nearest_points, unary_union
 
 import energy.osm as osm
-from energy.base_topology import (
-    DerivedBaseTopology,
-    derive_base_topology,
-)
 from energy.distribution_network import (
     DEFAULT_MAX_ANCHOR_DISTANCE_M,
     build_inferred_distribution_graph,
@@ -42,6 +38,10 @@ from energy.network_tables import (
     write_model_tables,
 )
 from energy.paths import network_output_dir, processed_energy_dir
+from energy.provided_topology import (
+    DerivedProvidedTopology,
+    derive_provided_topology,
+)
 from energy.spatial_export import (
     spatial_export_paths,
     write_network_geoparquet,
@@ -49,7 +49,7 @@ from energy.spatial_export import (
 
 logger = logging.getLogger(__name__)
 
-BASE_REQUIRED_FILES = (
+PROVIDED_NETWORK_REQUIRED_FILES = (
     "snapped_substations.parquet",
     "transmission_routes.parquet",
     "generators.csv",
@@ -58,13 +58,13 @@ PROVIDED_POWER_REQUIRED_FILES = (
     "snapped_substations.parquet",
     "generators.csv",
 )
-BASE_METHODOLOGY = "ceb-routed-topology-v3"
+PROVIDED_METHODOLOGY = "ceb-routed-topology-v3"
 INFERRED_OSM_METHODOLOGY = "nightlight-roads-osm-power-v1"
 INFERRED_PROVIDED_METHODOLOGY = "nightlight-roads-provided-power-v1"
 DEFAULT_NIGHTLIGHT_SUPPORT_DISTANCE_M = 1_000.0
 
-BASE_LINE_LENGTH_SCOPE = "CEB's 66 kV circuit length"
-BASE_LINE_LENGTH_NOTE = (
+PROVIDED_LINE_LENGTH_SCOPE = "CEB's 66 kV circuit length"
+PROVIDED_LINE_LENGTH_NOTE = (
     "CEB reports 442 km overhead and 36.9 km underground at 66 kV, counting every circuit. "
     "The model follows the drawn routes, which may show a double-circuit line once."
 )
@@ -113,10 +113,10 @@ def _load_provided_inputs(
     gpd.GeoDataFrame,
     pd.DataFrame,
 ]:
-    missing = _missing_files(input_dir, BASE_REQUIRED_FILES)
+    missing = _missing_files(input_dir, PROVIDED_NETWORK_REQUIRED_FILES)
     if missing:
         formatted = "\n".join(f"- {path}" for path in missing)
-        raise FileNotFoundError(f"Cannot build the base network until these prepared files exist:\n{formatted}")
+        raise FileNotFoundError(f"Cannot build the provided network until these prepared files exist:\n{formatted}")
 
     buses = gpd.read_parquet(input_dir / "snapped_substations.parquet")
     routes = gpd.read_parquet(input_dir / "transmission_routes.parquet")
@@ -142,8 +142,8 @@ def _write_metadata(path: Path, metadata: dict[str, object]) -> Path:
     return path
 
 
-def _ceb_topology_validation(topology: DerivedBaseTopology) -> dict[str, object]:
-    """Check the base network against the CEB 2025 network map, if all 18 CEB substations are present."""
+def _ceb_topology_validation(topology: DerivedProvidedTopology) -> dict[str, object]:
+    """Check the provided network against the CEB 2025 network map, if all 18 CEB substations are present."""
     required_ids = {f"SUB_{number:03d}" for number in range(1, 19)}  # CEB's substations on Mauritius
     available_ids = set(topology.buses["bus_id"].astype(str))
     if not required_ids <= available_ids:
@@ -178,7 +178,7 @@ def _ceb_topology_validation(topology: DerivedBaseTopology) -> dict[str, object]
     }
 
 
-def _build_base_network(
+def _build_provided_network(
     *,
     input_dir: Path,
     network_path: Path,
@@ -193,7 +193,7 @@ def _build_base_network(
     topology_capacity_mva: float,
 ) -> NetworkBuildOutputs:
     snapped_substations, transmission_routes, generators = _load_provided_inputs(input_dir)
-    topology = derive_base_topology(
+    topology = derive_provided_topology(
         snapped_substations,
         transmission_routes,
         route_gap_tolerance_m=route_gap_tolerance_m,
@@ -209,11 +209,11 @@ def _build_base_network(
             buses,
             lines,
             generators,
-            source="base",
+            source="provided",
             reference_line_length_km=reference_line_length_km,
-            reference_line_length_scope=BASE_LINE_LENGTH_SCOPE,
+            reference_line_length_scope=PROVIDED_LINE_LENGTH_SCOPE,
             reference_line_length_source=CEB_TRANSMISSION_LENGTH_SOURCE,
-            reference_line_length_note=BASE_LINE_LENGTH_NOTE,
+            reference_line_length_note=PROVIDED_LINE_LENGTH_NOTE,
             line_length_tolerance_fraction=line_length_tolerance_fraction,
             reference_generation_capacity_mw=reference_generation_capacity_mw,
             generation_capacity_tolerance_fraction=(generation_capacity_tolerance_fraction),
@@ -225,18 +225,18 @@ def _build_base_network(
             lines,
             generators,
             table_output_dir,
-            source="base",
+            source="provided",
             reference_line_length_km=reference_line_length_km,
-            reference_line_length_scope=BASE_LINE_LENGTH_SCOPE,
+            reference_line_length_scope=PROVIDED_LINE_LENGTH_SCOPE,
             reference_line_length_source=CEB_TRANSMISSION_LENGTH_SOURCE,
-            reference_line_length_note=BASE_LINE_LENGTH_NOTE,
+            reference_line_length_note=PROVIDED_LINE_LENGTH_NOTE,
             line_length_tolerance_fraction=line_length_tolerance_fraction,
             reference_generation_capacity_mw=reference_generation_capacity_mw,
             generation_capacity_tolerance_fraction=(generation_capacity_tolerance_fraction),
             allow_incomplete_generators=True,
         )
     if validation["errors"]:
-        raise ValueError("Invalid base network tables:\n- " + "\n- ".join(validation["errors"]))
+        raise ValueError("Invalid provided network tables:\n- " + "\n- ".join(validation["errors"]))
     _log_validation(network_path.stem, validation)
     network_generators = _complete_generators(generators)
     network = build_topology_network(buses, lines, network_generators)
@@ -249,8 +249,8 @@ def _build_base_network(
     _write_metadata(
         metadata_path,
         {
-            "source": "base",
-            "methodology": BASE_METHODOLOGY,
+            "source": "provided",
+            "methodology": PROVIDED_METHODOLOGY,
             "line_geometry": "routed_wkt",
             "input_dir": str(input_dir),
             "network": str(network_path),
@@ -298,8 +298,8 @@ def _build_base_network(
         lines,
         spatial_dir,
         network_id=network_path.stem,
-        network_source="base",
-        methodology=BASE_METHODOLOGY,
+        network_source="provided",
+        methodology=PROVIDED_METHODOLOGY,
         source_network_path=network_path,
         source_metadata_path=metadata_path,
         default_region="mauritius",
@@ -598,7 +598,7 @@ def reported_generation_reference_mw(source: str, region: str | None) -> float:
 
     ``mauritius-rodrigues`` adds the Rodrigues figure; with no CEB figure, the Mauritius total is used.
     """
-    if source == "base" or not region:
+    if source == "provided" or not region:
         return CEB_REPORTED_INSTALLED_GENERATION_MW
     members = [osm.region_slug(member) for member in osm.region_members(region)]
     covered = [
@@ -986,7 +986,7 @@ def _build_inferred_network(
     inferred_capacity_mva: float,
     inferred_transmission_capacity_mva: float,
     inferred_anchor_capacity_mva: float,
-    base_route_gap_tolerance_m: float,
+    provided_route_gap_tolerance_m: float,
     table_output_dir: Path | None,
     reference_line_length_km: float,
     line_length_tolerance_fraction: float,
@@ -1074,15 +1074,15 @@ def _build_inferred_network(
     supported_road_metadata["power_asset_support_count"] = len(power_assets)
     supported_road_metadata["highway_classes"] = _highway_class_breakdown(supported_roads)
 
-    # 3. inferred-provided also gets the CEB 66 kV lines, built as for base-mauritius.
+    # 3. inferred-provided also gets the CEB 66 kV lines, built as for provided-mauritius.
     provided_backbone: gpd.GeoDataFrame | None = None
     provided_backbone_edges = 0
     if source == "inferred-provided":
         provided_substations, provided_routes, _ = _load_provided_inputs(input_dir)
-        provided_topology = derive_base_topology(
+        provided_topology = derive_provided_topology(
             provided_substations,
             provided_routes,
-            route_gap_tolerance_m=base_route_gap_tolerance_m,
+            route_gap_tolerance_m=provided_route_gap_tolerance_m,
         )
         provided_backbone = provided_topology.lines.copy()
         provided_backbone["region"] = "mauritius"
@@ -1225,7 +1225,7 @@ def _build_inferred_network(
             "provisional_roots": len(member_roots),
             "provided_backbone_edges": provided_backbone_edges,
             "provided_backbone_route_gap_tolerance_m": (
-                base_route_gap_tolerance_m if source == "inferred-provided" else None
+                provided_route_gap_tolerance_m if source == "inferred-provided" else None
             ),
             "anchored_power_assets": anchored,
             "unanchored_power_assets": unanchored,
@@ -1301,13 +1301,13 @@ def build_network(
     line_length_tolerance_fraction: float = 0.35,
     reference_generation_capacity_mw: float | None = None,
     generation_capacity_tolerance_fraction: float = 0.10,
-    base_route_gap_tolerance_m: float = 75,
-    base_default_voltage_kv: float = 66,
-    base_topology_capacity_mva: float = 10_000,
+    provided_route_gap_tolerance_m: float = 75,
+    provided_default_voltage_kv: float = 66,
+    provided_topology_capacity_mva: float = 10_000,
 ) -> NetworkBuildOutputs:
     """Build one network and write it to ``<output_dir>/<output_name>/``.
 
-    ``source`` is ``"base"`` (CEB substations, 66 kV lines and generators), ``"inferred-osm"``
+    ``source`` is ``"provided"`` (CEB substations, 66 kV lines and generators), ``"inferred-osm"``
     (OSM power assets joined by the OSM roads near lit pixels) or ``"inferred-provided"`` (CEB
     substations, generators and 66 kV lines joined by the same roads).
 
@@ -1320,12 +1320,12 @@ def build_network(
     ``<export_root>/<output_name>/``. An existing network raises FileExistsError unless ``overwrite``.
     """
     source = source.lower()
-    valid_sources = {"base", "inferred-osm", "inferred-provided"}
+    valid_sources = {"provided", "inferred-osm", "inferred-provided"}
     if source not in valid_sources:
-        raise ValueError("source must be 'base', 'inferred-osm', or 'inferred-provided'")
-    if region is not None and source == "base":
+        raise ValueError("source must be 'provided', 'inferred-osm', or 'inferred-provided'")
+    if region is not None and source == "provided":
         raise ValueError("region can only be used with an inferred source")
-    if source != "base" and not region:
+    if source != "provided" and not region:
         raise ValueError(f"source={source!r} requires a region, e.g. region='mauritius-rodrigues'.")
     if reference_generation_capacity_mw is None:
         # CEB's total for the islands this network covers.
@@ -1335,10 +1335,10 @@ def build_network(
     output_dir = Path(output_dir or network_output_dir())
     if output_name:
         output_stem = output_name
-    elif source != "base":
+    elif source != "provided":
         output_stem = f"{source}-{osm.region_slug(region)}"
     else:
-        output_stem = "base-mauritius"
+        output_stem = "provided-mauritius"
     result_dir = output_dir / output_stem
     network_path = result_dir / f"{output_stem}.nc"
     metadata_path = result_dir / f"{output_stem}_metadata.json"
@@ -1350,8 +1350,8 @@ def build_network(
             "or pass a different output_name to rebuild it."
         )
 
-    if source == "base":
-        return _build_base_network(
+    if source == "provided":
+        return _build_provided_network(
             input_dir=input_dir,
             network_path=network_path,
             metadata_path=metadata_path,
@@ -1360,9 +1360,9 @@ def build_network(
             line_length_tolerance_fraction=line_length_tolerance_fraction,
             reference_generation_capacity_mw=reference_generation_capacity_mw,
             generation_capacity_tolerance_fraction=generation_capacity_tolerance_fraction,
-            route_gap_tolerance_m=base_route_gap_tolerance_m,
-            default_voltage_kv=base_default_voltage_kv,
-            topology_capacity_mva=base_topology_capacity_mva,
+            route_gap_tolerance_m=provided_route_gap_tolerance_m,
+            default_voltage_kv=provided_default_voltage_kv,
+            topology_capacity_mva=provided_topology_capacity_mva,
         )
 
     roads_path = Path(roads_path) if roads_path is not None else osm.osm_roads_path(region, network_type)
@@ -1406,7 +1406,7 @@ def build_network(
         inferred_capacity_mva=inferred_capacity_mva,
         inferred_transmission_capacity_mva=inferred_transmission_capacity_mva,
         inferred_anchor_capacity_mva=inferred_anchor_capacity_mva,
-        base_route_gap_tolerance_m=base_route_gap_tolerance_m,
+        provided_route_gap_tolerance_m=provided_route_gap_tolerance_m,
         table_output_dir=table_output_dir,
         reference_line_length_km=inferred_reference_line_length_km,
         line_length_tolerance_fraction=line_length_tolerance_fraction,

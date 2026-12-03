@@ -30,7 +30,7 @@ energy:
     roads: null   # road lines
     aoi: null     # island outlines, used to clip the night-light image
 
-  base_network:
+  provided_network:
     # Join gaps shorter than this between CEB route segments.
     route_gap_tolerance_m: 75
     # CEB routes are 66 kV. 10,000 MVA so that no line limits flow; replace

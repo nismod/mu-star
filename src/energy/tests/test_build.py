@@ -10,7 +10,7 @@ from shapely.geometry import LineString, Point
 from energy.build import _insert_transformer_junctions, build_network
 
 
-def _write_base_inputs(input_dir, extra_generator_rows=()):
+def _write_provided_inputs(input_dir, extra_generator_rows=()):
     input_dir.mkdir(parents=True)
     buses = gpd.GeoDataFrame(
         {
@@ -74,14 +74,14 @@ def _power(tmp_path, region, rows):
     return path
 
 
-def test_build_base_network_exports_network_files(tmp_path):
+def test_build_provided_network_exports_network_files(tmp_path):
     input_dir = tmp_path / "processed" / "energy" / "provided"
     output_dir = tmp_path / "processed" / "energy" / "networks"
-    _write_base_inputs(input_dir)
+    _write_provided_inputs(input_dir)
 
     export_root = tmp_path / "results" / "energy"
     outputs = build_network(
-        "base",
+        "provided",
         input_dir=input_dir,
         output_dir=output_dir,
         export_root=export_root,
@@ -89,13 +89,13 @@ def test_build_base_network_exports_network_files(tmp_path):
 
     metadata = json.loads(outputs.metadata.read_text())
     assert outputs.network.is_file()
-    assert outputs.network == output_dir / "base-mauritius" / "base-mauritius.nc"
-    assert outputs.metadata.parent == output_dir / "base-mauritius"
-    assert outputs.spatial_nodes.parent == output_dir / "base-mauritius" / "geoparquet"
-    assert outputs.spatial_nodes.name == "base-mauritius-nodes.geoparquet"
-    assert outputs.spatial_edges.name == "base-mauritius-edges.geoparquet"
-    assert outputs.spatial_manifest.name == "base-mauritius-spatial-manifest.json"
-    assert metadata["source"] == "base"
+    assert outputs.network == output_dir / "provided-mauritius" / "provided-mauritius.nc"
+    assert outputs.metadata.parent == output_dir / "provided-mauritius"
+    assert outputs.spatial_nodes.parent == output_dir / "provided-mauritius" / "geoparquet"
+    assert outputs.spatial_nodes.name == "provided-mauritius-nodes.geoparquet"
+    assert outputs.spatial_edges.name == "provided-mauritius-edges.geoparquet"
+    assert outputs.spatial_manifest.name == "provided-mauritius-spatial-manifest.json"
+    assert metadata["source"] == "provided"
     assert metadata["methodology"] == "ceb-routed-topology-v3"
     assert metadata["line_geometry"] == "routed_wkt"
     assert metadata["buses"] == 2
@@ -112,9 +112,9 @@ def test_build_base_network_exports_network_files(tmp_path):
     assert metadata["cycle_rank"] == 0
     assert metadata["meaningful_cycle_count"] == 0
     assert metadata["ceb_topology_validation"]["status"] == "not_applicable"
-    assert outputs.generators == export_root / "base-mauritius" / "generators.csv"
-    assert outputs.lines == export_root / "base-mauritius" / "lines.csv"
-    assert outputs.validation == export_root / "base-mauritius" / "validation.json"
+    assert outputs.generators == export_root / "provided-mauritius" / "generators.csv"
+    assert outputs.lines == export_root / "provided-mauritius" / "lines.csv"
+    assert outputs.validation == export_root / "provided-mauritius" / "validation.json"
     assert pd.read_csv(outputs.generators).loc[0, "output_capacity_mw"] == 100.0
     validation = json.loads(outputs.validation.read_text())
     assert validation["status"] == "valid_with_warnings"
@@ -124,7 +124,7 @@ def test_build_base_network_exports_network_files(tmp_path):
     assert "geometry" in network.lines
     assert "source_route_part_id" in network.lines
     assert "circuit_id" in network.lines
-    assert len(wkt.loads(network.lines.loc["BASE_LINE_001", "geometry"]).coords) == 3
+    assert len(wkt.loads(network.lines.loc["PROVIDED_LINE_001", "geometry"]).coords) == 3
     spatial_nodes = gpd.read_parquet(outputs.spatial_nodes)
     spatial_edges = gpd.read_parquet(outputs.spatial_edges)
     spatial_manifest = json.loads(outputs.spatial_manifest.read_text())
@@ -141,13 +141,13 @@ def test_build_base_network_exports_network_files(tmp_path):
 
 def test_networks_keep_the_names_of_the_provided_substations_and_plants(tmp_path):
     input_dir = tmp_path / "processed" / "energy" / "provided"
-    _write_base_inputs(input_dir)
+    _write_provided_inputs(input_dir)
     substations = gpd.read_parquet(input_dir / "snapped_substations.parquet")
     substations.assign(name=["Ebène", "B"]).to_parquet(input_dir / "snapped_substations.parquet")
     pd.read_csv(input_dir / "generators.csv").assign(name="Plant A").to_csv(input_dir / "generators.csv", index=False)
     roads, roads_path = _roads(tmp_path, [(57.5, -20.2), (57.6, -20.2)], "mauritius")
 
-    base = build_network("base", input_dir=input_dir, output_dir=tmp_path / "networks")
+    provided = build_network("provided", input_dir=input_dir, output_dir=tmp_path / "networks")
     inferred = build_network(
         "inferred-provided",
         region="mauritius",
@@ -156,10 +156,10 @@ def test_networks_keep_the_names_of_the_provided_substations_and_plants(tmp_path
         roads_path=roads_path,
         nightlight_targets=roads,
         max_anchor_distance_m=20_000,
-        base_route_gap_tolerance_m=120,
+        provided_route_gap_tolerance_m=120,
     )
 
-    assert pypsa.Network(base.network).buses["name"].to_dict() == {"A": "Ebène", "B": "B"}
+    assert pypsa.Network(provided.network).buses["name"].to_dict() == {"A": "Ebène", "B": "B"}
     network = pypsa.Network(inferred.network)
     assert network.buses.loc[["bus::A", "bus::B", "asset::plant"], "name"].tolist() == ["Ebène", "B", "Plant A"]
     assert network.generators.at["plant", "name"] == "Plant A"
@@ -167,10 +167,10 @@ def test_networks_keep_the_names_of_the_provided_substations_and_plants(tmp_path
     assert nodes.at["bus::A", "name"] == "Ebène"
 
 
-def test_build_base_network_requires_prepared_inputs(tmp_path):
+def test_build_provided_network_requires_prepared_inputs(tmp_path):
     with pytest.raises(FileNotFoundError, match=r"transmission_routes\.parquet"):
         build_network(
-            "base",
+            "provided",
             input_dir=tmp_path / "missing",
             output_dir=tmp_path / "networks",
         )
@@ -205,10 +205,10 @@ def test_build_network_rejects_unknown_source(tmp_path):
         )
 
 
-def test_build_base_rejects_region(tmp_path):
+def test_build_provided_rejects_region(tmp_path):
     with pytest.raises(ValueError, match="region can only be used"):
         build_network(
-            "base",
+            "provided",
             region="mauritius",
             input_dir=tmp_path / "inputs",
             output_dir=tmp_path / "networks",
@@ -218,11 +218,11 @@ def test_build_base_rejects_region(tmp_path):
 def test_build_network_refuses_to_overwrite(tmp_path):
     input_dir = tmp_path / "processed" / "energy" / "provided"
     output_dir = tmp_path / "processed" / "energy" / "networks"
-    _write_base_inputs(input_dir)
-    build_network("base", input_dir=input_dir, output_dir=output_dir)
+    _write_provided_inputs(input_dir)
+    build_network("provided", input_dir=input_dir, output_dir=output_dir)
     with pytest.raises(FileExistsError, match="already exists"):
-        build_network("base", input_dir=input_dir, output_dir=output_dir)
-    outputs = build_network("base", input_dir=input_dir, output_dir=output_dir, overwrite=True)
+        build_network("provided", input_dir=input_dir, output_dir=output_dir)
+    outputs = build_network("provided", input_dir=input_dir, output_dir=output_dir, overwrite=True)
     assert outputs.network.is_file()
 
 
@@ -402,7 +402,7 @@ def test_unanchored_asset_keeps_the_distribution_voltage(tmp_path):
 
 def test_build_inferred_provided_uses_only_provided_power_assets(tmp_path):
     input_dir = tmp_path / "processed" / "energy" / "provided"
-    _write_base_inputs(input_dir)
+    _write_provided_inputs(input_dir)
     roads, roads_path = _roads(tmp_path, [(57.5, -20.2), (57.6, -20.2)], "mauritius")
 
     outputs = build_network(
@@ -413,7 +413,7 @@ def test_build_inferred_provided_uses_only_provided_power_assets(tmp_path):
         roads_path=roads_path,
         nightlight_targets=roads,
         max_anchor_distance_m=20_000,
-        base_route_gap_tolerance_m=120,
+        provided_route_gap_tolerance_m=120,
     )
 
     metadata = json.loads(outputs.metadata.read_text())
@@ -471,7 +471,7 @@ def test_build_inferred_provided_connects_an_island_plant_at_its_own_node(tmp_pa
         "lon": 63.42,
         "lat": -19.68,
     }
-    _write_base_inputs(input_dir, extra_generator_rows=[island_plant])
+    _write_provided_inputs(input_dir, extra_generator_rows=[island_plant])
     generators = pd.read_csv(input_dir / "generators.csv")
     generators["region"] = generators["region"].fillna("mauritius")
     generators.to_csv(input_dir / "generators.csv", index=False)
@@ -517,7 +517,7 @@ def test_build_inferred_provided_keeps_a_generator_without_bus_for_review(tmp_pa
         "lon": 57.55,
         "lat": -20.2,
     }
-    _write_base_inputs(input_dir, extra_generator_rows=[orphan])
+    _write_provided_inputs(input_dir, extra_generator_rows=[orphan])
     roads, roads_path = _roads(tmp_path, [(57.5, -20.2), (57.6, -20.2)], "mauritius")
 
     outputs = build_network(
