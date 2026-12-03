@@ -875,13 +875,26 @@ def _insert_transformer_junctions(
     The lowest voltage keeps the id, others become ``<bus>::<kV>kv``; adjacent levels are joined
     by a transformer of ``asset_capacity_mva`` at a substation or plant, or where the connection
     from one (a line whose ``source`` ends in ``_anchor``) meets the higher voltage, and
-    ``capacity_mva`` elsewhere. Returns buses, lines and transformers.
+    ``capacity_mva`` elsewhere. Returns buses, lines and transformers; the transformers take the
+    bus's region, ``source`` ``transformer_junction``, and are marked ``inferred``, as the build
+    estimates them.
     """
     asset_capacity_mva = capacity_mva if asset_capacity_mva is None else asset_capacity_mva
     source = lines["source"].astype(str) if "source" in lines else pd.Series("", index=lines.index)
     connections = lines[source.str.endswith("_anchor")]
     connected = set(connections["bus0"].astype(str)) | set(connections["bus1"].astype(str))
-    transformer_columns = ["transformer_id", "bus0", "bus1", "v_nom0_kv", "v_nom1_kv", "s_nom_mva", "geometry"]
+    transformer_columns = [
+        "transformer_id",
+        "bus0",
+        "bus1",
+        "v_nom0_kv",
+        "v_nom1_kv",
+        "s_nom_mva",
+        "region",
+        "source",
+        "inferred",
+        "geometry",
+    ]
     incident: dict[str, set[float]] = {}
     for bus0, bus1, voltage in zip(lines["bus0"], lines["bus1"], lines["v_nom_kv"]):
         incident.setdefault(str(bus0), set()).add(float(voltage))
@@ -929,6 +942,9 @@ def _insert_transformer_junctions(
                     "v_nom0_kv": float(high),
                     "v_nom1_kv": float(low),
                     "s_nom_mva": float(asset_capacity_mva if at_asset else capacity_mva),
+                    "region": base_row.get("region"),
+                    "source": "transformer_junction",
+                    "inferred": True,
                     "geometry": geometry,
                 }
             )
@@ -1152,6 +1168,8 @@ def _build_inferred_network(
         default_voltage_kv=inferred_voltage_kv,
     )
     _write_network(network_path, network)
+    # The node layer gives each bus the voltage of the network, which takes it from the bus's lines.
+    buses = buses.assign(v_nom_kv=buses["bus_id"].astype(str).map(network.buses["v_nom"]).to_numpy())
     spatial_dir = network_path.parent / "geoparquet"
     spatial_outputs = spatial_export_paths(spatial_dir, network_id=network_path.stem)
     electrical_values_note = (
@@ -1232,6 +1250,7 @@ def _build_inferred_network(
         buses,
         lines,
         spatial_dir,
+        transformers=transformers,
         network_id=network_path.stem,
         network_source=source,
         methodology=methodology,

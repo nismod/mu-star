@@ -181,6 +181,7 @@ def build_topology_network(
         network.lines["geometry"] = valid_geometry.reindex(network.lines.index).fillna("")
     for column in (
         "inferred",
+        "in_service",
         "source",
         "region",
         "stage",
@@ -203,6 +204,9 @@ def build_topology_network(
             s_nom=transformer_frame["s_nom_mva"].astype(float).to_numpy(),
             x=0.1,
         )
+        for column in ("name", "inferred", "in_service", "source", "region"):
+            if column in transformer_frame:
+                network.transformers[column] = transformer_frame[column].reindex(network.transformers.index)
 
     for _, row in generators.iterrows():
         carrier = str(row["carrier"])

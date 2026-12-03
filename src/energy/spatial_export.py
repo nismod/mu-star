@@ -1,4 +1,5 @@
-"""Write a network's buses and lines as GeoParquet node and edge layers (EPSG:4326) with a manifest."""
+"""Write a network's buses as a GeoParquet node layer, and its lines and transformers as an edge layer (EPSG:4326),
+with a manifest."""
 
 from __future__ import annotations
 
@@ -12,9 +13,10 @@ from uuid import uuid4
 import geopandas as gpd
 import pandas as pd
 from shapely import force_2d
+from shapely.geometry import LineString
 
 GEOGRAPHIC_CRS = "EPSG:4326"
-SPATIAL_SCHEMA_VERSION = "energy-network-spatial-v2"
+SPATIAL_SCHEMA_VERSION = "energy-network-spatial-v4"
 
 NODE_COLUMNS = (
     "asset_id",
@@ -53,6 +55,7 @@ EDGE_COLUMNS = (
     "model_s_nom_mva",
     "length_km",
     "is_inferred",
+    "in_service",
     "stage",
     "source_route_id",
     "source_route_part_id",
@@ -281,6 +284,7 @@ def _prepare_edges(
             "model_s_nom_mva": model_capacity,
             "length_km": lengths,
             "is_inferred": inferred,
+            "in_service": _column(lines, "in_service", dtype="boolean"),
             "stage": _column(lines, "stage", dtype="string"),
             "source_route_id": _column(lines, "source_route_id", dtype="string"),
             "source_route_part_id": _column(lines, "source_route_part_id", dtype="string"),
@@ -290,6 +294,71 @@ def _prepare_edges(
         crs=GEOGRAPHIC_CRS,
     )
     return edges.loc[:, EDGE_COLUMNS].sort_values("asset_id", kind="mergesort").reset_index(drop=True)
+
+
+def _prepare_transformer_edges(
+    transformers: pd.DataFrame,
+    nodes: gpd.GeoDataFrame,
+    *,
+    network_id: str,
+    network_source: str,
+    default_region: str | None,
+    publish_capacity: bool,
+) -> gpd.GeoDataFrame:
+    """Return the transformers as edges from the point of ``bus0`` to that of ``bus1`` in ``nodes``, of no length where
+    the two buses share a point. A transformer has no ``line_id``, voltage (it joins two) or ``length_km``."""
+    transformer_ids = _required_ids(transformers, "transformer_id", "transformers")
+    node_points = nodes.set_index("bus_id").geometry
+    ends = {}
+    for endpoint in ("bus0", "bus1"):
+        if endpoint not in transformers:
+            raise ValueError(f"transformers must contain {endpoint}")
+        ends[endpoint] = transformers[endpoint].astype(str)
+        unknown = sorted(set(ends[endpoint]) - set(node_points.index))
+        if unknown:
+            raise ValueError(f"transformers {endpoint} contains unknown bus IDs: {unknown}")
+    geometry = [LineString([node_points[bus0], node_points[bus1]]) for bus0, bus1 in zip(ends["bus0"], ends["bus1"])]
+    capacity = pd.to_numeric(
+        transformers["s_nom_mva"] if "s_nom_mva" in transformers else pd.Series(pd.NA, index=transformers.index),
+        errors="coerce",
+    ).astype("Float64")
+    region = _column(transformers, "region", dtype="string").fillna(
+        ends["bus0"].map(nodes.set_index("bus_id")["region"]).astype("string")
+    )
+    if default_region is not None:
+        region = region.fillna(default_region)
+    inferred = _column(transformers, "inferred", default=network_source != "base", dtype="boolean")
+    no_value = {
+        dtype: pd.Series(pd.NA, index=transformers.index, dtype=dtype) for dtype in ("string", "Float64", "boolean")
+    }
+    edges = gpd.GeoDataFrame(
+        {
+            "asset_id": transformer_ids,
+            "line_id": no_value["string"],
+            "network_id": pd.Series(network_id, index=transformers.index, dtype="string"),
+            "component_type": pd.Series("Transformer", index=transformers.index, dtype="string"),
+            "asset_type": pd.Series("transformer", index=transformers.index, dtype="string"),
+            "region": region,
+            "source": _column(transformers, "source", default=network_source, dtype="string").fillna(network_source),
+            "carrier": _column(transformers, "carrier", default="AC", dtype="string").fillna("AC"),
+            "bus0": ends["bus0"].astype("string"),
+            "bus1": ends["bus1"].astype("string"),
+            "v_nom_kv": no_value["Float64"],
+            "s_nom_mva": capacity if publish_capacity else no_value["Float64"],
+            "model_v_nom_kv": no_value["Float64"],
+            "model_s_nom_mva": capacity,
+            "length_km": no_value["Float64"],
+            "is_inferred": inferred.fillna(network_source != "base"),
+            "in_service": _column(transformers, "in_service", dtype="boolean"),
+            "stage": _column(transformers, "stage", dtype="string"),
+            "source_route_id": no_value["string"],
+            "source_route_part_id": no_value["string"],
+            "circuit_id": no_value["string"],
+        },
+        geometry=geometry,
+        crs=GEOGRAPHIC_CRS,
+    )
+    return edges.loc[:, EDGE_COLUMNS]
 
 
 def _layer_manifest(
@@ -337,6 +406,7 @@ def write_network_geoparquet(
     lines: gpd.GeoDataFrame,
     output_dir: Path,
     *,
+    transformers: pd.DataFrame | None = None,
     network_id: str,
     network_source: str,
     methodology: str,
@@ -350,8 +420,9 @@ def write_network_geoparquet(
 ) -> SpatialExportOutputs:
     """Write the node and edge layers and a manifest with SHA-256 checksums of them and the source files.
 
-    ``v_nom_kv`` / ``s_nom_mva`` stay empty unless ``publish_voltage`` / ``publish_capacity``;
-    the ``model_*`` columns always hold the values.
+    The edge layer holds the lines and the ``transformers`` (``transformer_id``, ``bus0``, ``bus1`` and
+    ``s_nom_mva``), told apart by ``component_type`` (``Line`` or ``Transformer``). ``v_nom_kv`` / ``s_nom_mva`` stay
+    empty unless ``publish_voltage`` / ``publish_capacity``; the ``model_*`` columns always hold the values.
     """
     if not network_id.strip():
         raise ValueError("network_id must be non-blank")
@@ -379,6 +450,19 @@ def write_network_geoparquet(
         publish_voltage=publish_voltage,
         publish_capacity=publish_capacity,
     )
+    if transformers is not None and len(transformers):
+        transformer_edges = _prepare_transformer_edges(
+            transformers,
+            prepared_nodes,
+            network_id=network_id,
+            network_source=network_source,
+            default_region=default_region,
+            publish_capacity=publish_capacity,
+        )
+        prepared_edges = pd.concat([prepared_edges, transformer_edges], ignore_index=True)
+        prepared_edges = prepared_edges.sort_values("asset_id", kind="mergesort").reset_index(drop=True)
+        if prepared_edges["asset_id"].duplicated().any():
+            raise ValueError("a line and a transformer share an id")
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -451,6 +535,7 @@ def write_network_geoparquet(
             "totals": {
                 "nodes": len(prepared_nodes),
                 "edges": len(prepared_edges),
+                "transformers": int(prepared_edges["component_type"].eq("Transformer").sum()),
                 "line_length_km": float(prepared_edges["length_km"].sum()),
             },
             "line_length_km": float(prepared_edges["length_km"].sum()),

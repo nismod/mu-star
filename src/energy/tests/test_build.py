@@ -449,6 +449,13 @@ def test_build_inferred_provided_uses_only_provided_power_assets(tmp_path):
     assert ceb.any()
     assert not network.lines.loc[ceb, "inferred"].any()
     assert network.lines.loc[network.lines["source"].eq("osm"), "inferred"].all()
+    # The build estimates the transformers. The edge layer gives them, and the node layer every bus's voltage.
+    assert network.transformers["inferred"].all()
+    assert set(network.transformers["region"]) == {"mauritius"}
+    edges = gpd.read_parquet(outputs.spatial_edges)
+    assert set(edges.loc[edges["component_type"].eq("Transformer"), "asset_id"]) == set(network.transformers.index)
+    nodes = gpd.read_parquet(outputs.spatial_nodes).set_index("bus_id")
+    assert nodes["model_v_nom_kv"].to_dict() == network.buses["v_nom"].to_dict()
 
 
 def test_build_inferred_provided_connects_an_island_plant_at_its_own_node(tmp_path):
