@@ -1,10 +1,15 @@
-"""Energy rules: build three models of the electricity network.
+"""Energy rules: build three models of the electricity network, each named by its sources.
 
-- provided-mauritius: CEB substations, 66 kV lines and power plants.
-- inferred-provided-<region>: the same CEB assets plus the estimated
-  distribution network (OpenStreetMap roads near lit areas).
-- inferred-osm-<region>: OpenStreetMap substations and power plants plus the
-  estimated distribution network.
+prepare_energy_assets cleans the provided data (CEB's, on Mauritius) into standard tables in provided/. From these tables and
+the public data:
+
+- build_provided_energy_network builds provided-mauritius, the provided network as given: the CEB substations,
+  66 kV lines and power plants.
+- build_inferred_energy_network builds inferred-provided-<region>, the same tables plus a distribution network
+  estimated along the OpenStreetMap roads near lit areas, and inferred-osm-<region>, the same estimate with the
+  OpenStreetMap substations and power plants instead.
+
+The two networks with the provided data are built side by side from the same tables; neither needs the other.
 
 Each network is written to {data}/processed/energy/<model_data>/networks/<name>/
 by workflow/0-preprocess/energy_build_network.py, which calls
@@ -16,8 +21,7 @@ the shared drive. OpenStreetMap, VIIRS night lights and WorldPop are downloaded
 when missing. If the processed files already exist, for example a pack copied
 or linked from the shared drive, nothing is downloaded or rebuilt.
 
-All networks:  snakemake -c1 build_energy_networks
-One network:   snakemake -c1 data/processed/energy/<model_data>/networks/provided-mauritius/provided-mauritius.nc
+A network: snakemake -c1 data/processed/energy/<model_data>/networks/<network>/<network>.nc
 
 Setup, commands, method and limitations: docs/src/infrastructure-energy.md.
 """
@@ -45,8 +49,6 @@ configfile: "config/energy/energy.yaml"
 
 
 ENERGY = config["energy"]
-# Data folder used when a target is named by rule rather than by path.
-ENERGY_DATA_ROOT = config.get("data_root", "data")
 
 REGION = str(ENERGY.get("region", "mauritius-rodrigues")).strip()
 if not REGION:
@@ -130,8 +132,6 @@ INFERRED = ENERGY.get("inferred", {})
 PROVIDED_DIR = f"{PROCESSED_DIR}/provided"
 NETWORKS_DIR = f"{PROCESSED_DIR}/networks"
 PROVIDED_NAME = "provided-mauritius"
-INFERRED_OSM_NAME = f"inferred-osm-{REGION_SLUG}"
-INFERRED_PROVIDED_NAME = f"inferred-provided-{REGION_SLUG}"
 # Output name of build_inferred_energy_network, with its {variant} wildcard.
 INFERRED_NAME = f"inferred-{{variant}}-{REGION_SLUG}"
 
@@ -223,7 +223,8 @@ rule prepare_energy_assets:
 
 rule build_provided_energy_network:
     """
-    Build provided-mauritius from the CEB substations, 66 kV lines and power plants.
+    Build provided-mauritius, the provided network as given: the CEB substations, 66 kV lines
+    and power plants.
 
     Test with:
     snakemake -c1 data/processed/energy/<model_data>/networks/provided-mauritius/provided-mauritius.nc
@@ -496,12 +497,3 @@ rule build_energy_demand:
             --weight-population {params.weight_population} \
             --max-radial-line-voltage-kv {params.max_radial_line_voltage_kv}
         """
-
-
-rule build_energy_networks:
-    """Build the three energy networks."""
-    input:
-        [
-            f"{ENERGY_DATA_ROOT}/processed/energy/{MODEL_DATA}/networks/{name}/{name}.nc"
-            for name in (PROVIDED_NAME, INFERRED_OSM_NAME, INFERRED_PROVIDED_NAME)
-        ],

@@ -32,8 +32,7 @@ Built networks (``01_networks.ipynb``):
 
 Criticality (``02_criticality.ipynb``):
 
-- ``CRITICALITY_NETWORK``: the network set by ``criticality.network`` in the energy config, with the region added
-  (inferred-provided-<region> by default).
+- ``CRITICALITY_NETWORK``: the network whose results the notebook reads, inferred-provided-<region>.
 - ``CRITICALITY_DIR``: its results, <data>/results/energy/<date>-results/criticality/<network>.
 - ``load_criticality()``: ``(summary, by_area)``, ``criticality.csv`` and ``criticality_by_area.csv``: one row per
   component in ``summary``, the components of the power flow (substations, transmission lines and transformers, and
@@ -134,17 +133,25 @@ RODRIGUES_BBOX = (63.3, -19.8, 63.5, -19.6)
 
 # --- Terminal commands that create the files (printed by ``found()``) ---------
 
-BUILD_ALL = "snakemake -c1 build_energy_networks"
 
-
-def build_command(path: Path) -> str:
-    """Return ``snakemake -c1 <path>``, with ``path`` relative to the repository where possible."""
+def repo_relative(path: Path) -> str:
+    """Return ``path`` relative to the repository where possible, as Snakemake is run from there."""
     path = Path(path)
     try:
-        target = path.relative_to(REPO_ROOT)
+        return str(path.relative_to(REPO_ROOT))
     except ValueError:
-        target = path
-    return f"snakemake -c1 {shlex.quote(str(target))}"
+        return str(path)
+
+
+def build_command(*paths: Path) -> str:
+    """Return ``snakemake -c1 <path> ...``, which makes the files at ``paths``."""
+    return "snakemake -c1 " + " ".join(shlex.quote(repo_relative(path)) for path in paths)
+
+
+# The three networks' files: Snakemake makes them when asked for them by path.
+NETWORK_NAMES = ("provided-mauritius", f"inferred-osm-{REGION_SLUG}", f"inferred-provided-{REGION_SLUG}")
+NETWORK_FILES = tuple(NETWORKS_DIR / name / f"{name}.nc" for name in NETWORK_NAMES)
+BUILD_NETWORKS = build_command(*NETWORK_FILES)
 
 
 def found(path: Path, how: str) -> bool:
@@ -568,9 +575,10 @@ def explore_network(name, *, roads=True, clip=None, map_style="open-street-map")
 
 # --- Criticality ------------------------------------------------------------------
 
-CRITICALITY_NETWORK = f"{_setting('criticality', 'network', default='inferred-provided')}-{REGION_SLUG}"
+# The network whose criticality results the notebook reads.
+CRITICALITY_NETWORK = f"inferred-provided-{REGION_SLUG}"
 CRITICALITY_DIR = energy_paths.results_energy_dir(DATA_ROOT) / "criticality" / CRITICALITY_NETWORK
-RUN_CRITICALITY = "snakemake -c1 build_energy_criticality"
+RUN_CRITICALITY = build_command(CRITICALITY_DIR / "criticality.csv")
 DEMAND_DIR = energy_paths.processed_energy_dir(DATA_ROOT) / "demand" / CRITICALITY_NETWORK
 
 # Colours: a blue scale for amounts, greys for context and for assets whose failure leaves no demand unmet,

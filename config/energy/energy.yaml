@@ -9,9 +9,12 @@ energy:
   # go to data/results/energy/<date>-results, with the pack's date.
   model_data: 20261202-model-data
 
-  # Area of the inferred networks. "mauritius-rodrigues" downloads each island
-  # from OpenStreetMap and joins them (REGION_GROUPS in src/energy/osm.py). Any
-  # OpenStreetMap place name also works, e.g. "Rodrigues, Mauritius".
+  # Area of the networks: an OpenStreetMap place, looked up by name with
+  # Nominatim. "mauritius" is the main island only, "rodrigues" is Rodrigues,
+  # and "mauritius-rodrigues" downloads both and joins them (REGIONS and
+  # REGION_GROUPS in src/energy/osm.py). Any other OpenStreetMap place name is
+  # looked up as written. The provided data is tagged with the island keys, so
+  # a network built with it needs a key, or a group of keys.
   region: mauritius-rodrigues
 
   # Optional table of the substations' names, in the incoming folder (columns
@@ -77,13 +80,10 @@ energy:
     weight_population: 0.4
 
   criticality:
-    # Unmet demand when each component of a network fails
-    # (compute_energy_criticality in workflow/2-losses/energy.smk): substations,
-    # transmission lines and transformers, and plants by power flow, and
-    # distribution lines and transformers by connectivity. The network that
-    # build_energy_criticality analyses, with the region added:
-    # inferred-provided or inferred-osm.
-    network: inferred-provided
+    # Unmet demand when each component of a network is failed individually in
+    # turn (build_energy_criticality in workflow/2-losses/energy.smk):
+    # substations, transmission lines and transformers, and plants by power flow,
+    # and distribution lines and transformers by connectivity.
     # Lines above this voltage are in meshed operation and make up the network
     # of the power flow, with the transformers between them; the lines and
     # transformers at or below it make up the distribution network, in radial
