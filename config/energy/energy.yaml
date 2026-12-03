@@ -7,7 +7,7 @@ energy:
   # Folder under data/processed/energy/ that the rules read and write: the name
   # of a model-data pack. For new processed files, use a new name. Analysis results
   # go to data/results/energy/<date>-results, with the pack's date.
-  model_data: 20261202-model-data
+  model_data: 20261203-model-data
 
   # Area of the networks: an OpenStreetMap place, looked up by name with
   # Nominatim. "mauritius" is the main island only, "rodrigues" is Rodrigues,
