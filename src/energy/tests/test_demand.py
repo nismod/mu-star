@@ -46,48 +46,59 @@ def test_distribution_key_normalises_and_weights_indicators():
         distribution_key(scores, weights={"gdp": 1.0})
 
 
-def _edges(rows):
-    """Edges from ``(bus0, bus1, model_v_nom_kv, length_km)`` tuples."""
-    return pd.DataFrame(rows, columns=["bus0", "bus1", "model_v_nom_kv", "length_km"])
+def _edges(lines, transformers=()):
+    """Edges from ``(bus0, bus1, length_km)`` lines and ``(bus0, bus1)`` transformers."""
+    rows = [(bus0, bus1, "Line", km) for bus0, bus1, km in lines]
+    rows += [(bus0, bus1, "Transformer", None) for bus0, bus1 in transformers]
+    return pd.DataFrame(rows, columns=["bus0", "bus1", "component_type", "length_km"])
 
 
-def test_road_areas_follow_the_distribution_lines_not_the_straight_line():
+def test_road_areas_follow_the_distribution_network_not_the_straight_line():
     nodes = gpd.GeoDataFrame(
         {
-            "bus_id": ["W", "E", "n", "w1", "x"],
-            "region": ["mauritius"] * 5,
+            "bus_id": ["W", "E", "n", "w1", "x", "W66", "n66"],
+            "model_v_nom_kv": [11.0] * 5 + [66.0] * 2,
+            "region": ["mauritius"] * 7,
             "geometry": [
                 Point(57.02, -20.05),
                 Point(57.08, -20.05),
                 Point(57.04, -20.05),  # nearer W in a straight line, but its road leads to E
                 Point(57.02, -20.06),
                 Point(57.03, -20.09),  # on no line
+                Point(57.02, -20.05),  # W's 66 kV bus
+                Point(57.04, -20.05),  # n's 66 kV bus
             ],
         },
         crs="EPSG:4326",
     )
     supply = nodes[nodes["bus_id"].isin(["W", "E"])].assign(island="mauritius")
-    # The 66 kV line from W to n is above the 35 kV threshold, so it is not a distribution line.
-    edges = _edges([("n", "E", 11.0, 5.0), ("W", "n", 66.0, 2.0), ("W", "w1", 11.0, 1.0)])
+    # Transformers join W and n to a 66 kV line, which is above the 35 kV threshold, so not in the distribution network.
+    edges = _edges([("n", "E", 5.0), ("W66", "n66", 2.0), ("W", "w1", 1.0)], transformers=[("W66", "W"), ("n66", "n")])
 
-    areas = road_areas(nodes, edges, supply)
+    areas = road_areas(nodes, edges, supply).loc[["W", "E", "n", "w1", "x"]]
 
     assert areas["area_bus_id"].to_dict() == {"W": "W", "E": "E", "n": "E", "w1": "W", "x": "W"}
     assert areas["reached"].to_dict() == {"W": True, "E": True, "n": True, "w1": True, "x": False}
+    # At 66 kV, W feeds n through its transformer, the 66 kV line and n's transformer.
     meshed = road_areas(nodes, edges, supply, max_radial_line_voltage_kv=66.0)
     assert meshed.at["n", "area_bus_id"] == "W"
     # A line the network marks as out of service, a normally open point, joins nothing.
-    edges["in_service"] = [False, None, None]
+    edges["in_service"] = [False, None, None, None, None]
     assert road_areas(nodes, edges, supply).at["n", "reached"] == False  # noqa: E712
 
 
 def test_road_areas_warn_when_the_setting_is_below_the_distribution_lines(caplog):
     nodes = gpd.GeoDataFrame(
-        {"bus_id": ["W", "E", "n"], "region": ["mauritius"] * 3, "geometry": [Point(57.0, -20.0)] * 3},
+        {
+            "bus_id": ["W", "E", "n"],
+            "model_v_nom_kv": 11.0,
+            "region": ["mauritius"] * 3,
+            "geometry": [Point(57.0, -20.0)] * 3,
+        },
         crs="EPSG:4326",
     )
     supply = nodes[nodes["bus_id"].isin(["W", "E"])].assign(island="mauritius")
-    edges = _edges([("n", "E", 11.0, 5.0)])
+    edges = _edges([("n", "E", 5.0)])
 
     road_areas(nodes, edges, supply)
     assert not caplog.records
@@ -126,6 +137,7 @@ def test_area_and_node_scores_follow_the_rasters(tmp_path):
     nodes = gpd.GeoDataFrame(
         {
             "bus_id": ["W", "n1", "E", "n2", "u"],
+            "model_v_nom_kv": 11.0,
             "region": ["mauritius"] * 5,
             "geometry": [
                 Point(57.025, -20.05),
@@ -138,7 +150,7 @@ def test_area_and_node_scores_follow_the_rasters(tmp_path):
         crs="EPSG:4326",
     )
     supply = nodes[nodes["bus_id"].isin(["W", "E"])].assign(island="mauritius")
-    node_areas = road_areas(nodes, _edges([("W", "n1", 11.0, 3.0), ("E", "n2", 11.0, 3.0)]), supply)
+    node_areas = road_areas(nodes, _edges([("W", "n1", 3.0), ("E", "n2", 3.0)]), supply)
     # 10 x 10 cells of 0.01 degrees; people only in the western half, lights only in the eastern half.
     population = np.zeros((10, 10))
     population[:, :5] = 10.0
@@ -167,6 +179,7 @@ def test_supply_points_fall_back_to_power_stations_on_an_island_without_a_substa
         {
             "bus_id": ["bus::A", "asset::gen-a", "dist::1", "asset::island-plant", "asset::island-pv", "dist::2"],
             "kind": ["substation", "generator", "distribution_node", "generator", "generator", "distribution_node"],
+            "model_v_nom_kv": 11.0,
             "region": ["mauritius"] * 3 + ["rodrigues"] * 3,
             "geometry": [
                 Point(57.5, -20.2),
@@ -187,6 +200,24 @@ def test_supply_points_fall_back_to_power_stations_on_an_island_without_a_substa
         supply_points(nodes[nodes["kind"].eq("distribution_node")])
 
 
+def test_supply_points_are_the_substations_that_transformers_join_to_the_transmission_network():
+    nodes = gpd.GeoDataFrame(
+        {
+            "bus_id": ["bus::A", "hv::A", "bus::P", "mv::P", "bus::R"],
+            "kind": ["substation", "transformer", "substation", "transformer", "substation"],
+            "model_v_nom_kv": [11.0, 66.0, 11.0, 33.0, 11.0],
+            "region": ["mauritius"] * 4 + ["rodrigues"],
+            "geometry": [Point(57.5, -20.2)] * 2 + [Point(57.6, -20.3)] * 2 + [Point(63.42, -19.68)],
+        },
+        crs="EPSG:4326",
+    )
+    edges = _edges([], transformers=[("hv::A", "bus::A"), ("mv::P", "bus::P")])
+
+    # P's transformer joins it only to a 33 kV bus, of the distribution network, so P is a node of that network.
+    # Rodrigues has no transmission network, so its substation is a supply point.
+    assert list(supply_points(nodes, edges)["bus_id"]) == ["bus::A", "bus::R"]
+
+
 def test_build_demand_shares_writes_shares_that_add_to_one_on_each_island(tmp_path):
     outlines = gpd.GeoDataFrame(
         {"geometry": [box(57.0, -20.1, 57.1, -20.0), box(63.4, -19.8, 63.5, -19.7)]}, crs="EPSG:4326"
@@ -196,6 +227,7 @@ def test_build_demand_shares_writes_shares_that_add_to_one_on_each_island(tmp_pa
         {
             "bus_id": ["bus::A", "bus::B", "dist::1", "dist::3", "asset::plant-r", "dist::2"],
             "kind": ["substation", "substation"] + ["distribution_node"] * 2 + ["generator", "distribution_node"],
+            "model_v_nom_kv": 11.0,
             "region": ["mauritius"] * 4 + ["rodrigues"] * 2,
             "name": ["Alpha", None, None, None, "Rodrigues plant", None],
             "geometry": [
@@ -210,7 +242,7 @@ def test_build_demand_shares_writes_shares_that_add_to_one_on_each_island(tmp_pa
         crs="EPSG:4326",
     )
     nodes.to_parquet(tmp_path / "nodes.geoparquet")
-    edges = _edges([("bus::A", "dist::1", 11.0, 4.0), ("asset::plant-r", "dist::2", 11.0, 4.0)])
+    edges = _edges([("bus::A", "dist::1", 4.0), ("asset::plant-r", "dist::2", 4.0)])
     gpd.GeoDataFrame(edges, geometry=[LineString([(0, 0), (1, 1)])] * len(edges), crs="EPSG:4326").to_parquet(
         tmp_path / "edges.geoparquet"
     )

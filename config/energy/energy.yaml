@@ -79,21 +79,22 @@ energy:
   criticality:
     # Unmet demand when each component of a network fails
     # (compute_energy_criticality in workflow/2-losses/energy.smk): substations,
-    # transmission lines, transformers and plants by power flow, and
-    # distribution lines by connectivity. The network that
+    # transmission lines and transformers, and plants by power flow, and
+    # distribution lines and transformers by connectivity. The network that
     # build_energy_criticality analyses, with the region added:
     # inferred-provided or inferred-osm.
     network: inferred-provided
     # Lines above this voltage are in meshed operation and make up the network
-    # of the power flow, with the transformers between them; lines at or below
-    # it are distribution lines in radial operation (each fed from one
-    # substation). The demand step also uses it, to find each substation's
-    # area along the distribution lines. Keep it between the voltage of the
-    # distribution lines (11 kV in the estimated network) and that of the
-    # transmission lines (66 kV). Below the distribution lines, it would move
-    # them into the power flow, all in service, for about 75,000 to 160,000
-    # core-hours; for the lines of the estimated distribution network, the
-    # rule stops with an error and the demand step warns.
+    # of the power flow, with the transformers between them; the lines and
+    # transformers at or below it make up the distribution network, in radial
+    # operation (each part fed from one substation). The demand step also uses
+    # it, to find each substation's area along the distribution network. Keep
+    # it between the voltage of the distribution lines (11 kV in the estimated
+    # network) and that of the transmission lines (66 kV). Below the
+    # distribution lines, it would move them into the power flow, all in
+    # service, for about 75,000 to 160,000 core-hours; for the lines of the
+    # estimated distribution network, the rule stops with an error and the
+    # demand step warns.
     # IEC 60038:2009+AMD1:2021 (IEC standard voltages) lists three-phase
     # systems above 1 kV and up to 35 kV, such as 11, 22 and 33 kV, in
     # Table 3, apart from those above 35 kV (Table 4). PyPSA-Earth builds its

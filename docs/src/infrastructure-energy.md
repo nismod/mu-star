@@ -60,12 +60,14 @@ its own folder in `data/processed/energy/<model_data>/`:
      distribution network added.
 
    The same file sets the default voltages and capacities of the networks.
-4. **Demand shares** (`demand/`). Each substation supplies its service area:
-   the nodes of the distribution network nearer to it along the distribution
-   lines than to any other substation, and the land nearer to those nodes than
-   to any other node. On Rodrigues, which has no substations, the power
-   stations take their place. Nodes that no distribution line joins to a
-   substation, such as the bends of 66 kV lines, get no demand. An area's
+4. **Demand shares** (`demand/`). Each supply point serves its service area:
+   the nodes nearer to it along the lines and transformers of the distribution
+   network than to any other supply point, and the land nearer to those nodes
+   than to any other node. The supply points are the substations that
+   transformers join to the transmission network; on an island without one,
+   every substation, and on Rodrigues, which has no substations, the power
+   stations. Nodes that the distribution network does not join to a supply
+   point, such as the bends of 66 kV lines, get no demand. An area's
    share of its island's demand is 0.6 times its share of the island's
    night-light radiance plus 0.4 times its share of the population, each grid
    cell counting towards the nearest node. This is PyPSA-Earth's method, with
@@ -78,11 +80,11 @@ its own folder in `data/processed/energy/<model_data>/`:
 ### Criticality
 
 The criticality analysis systematically fails one component of a network at a
-time (a substation, transmission line, transformer, power plant or distribution
-line), without assuming any specific hazard, and measures the unmet demand
-after each failure: an N-1 analysis. Whether a hazard event damages a component
-depends on the hazard intensity at the component and on the component's
-vulnerability curve; the analysis gives the consequence for supply if it does.
+time (a substation, line, transformer or power plant), without assuming any
+specific hazard, and measures the unmet demand after each failure: an N-1
+analysis. Whether a hazard event damages a component depends on the hazard
+intensity at the component and on the component's vulnerability curve; the
+analysis gives the consequence for supply if it does.
 
 It analyses the network set by `criticality.network` in
 `config/energy/energy.yaml`, `inferred-provided-<region>` by default, and runs
@@ -96,17 +98,18 @@ The rule `compute_energy_criticality` uses two methods, one for each part of
 the network:
 
 - a linear optimal power flow for each failure of a substation, transmission
-  line, transformer or power plant, on the lines above
+  line, transmission transformer or power plant, on the lines above
   `max_radial_line_voltage_kv` and the transformers between them, so that their
   ratings count;
-- the connectivity of the network for each failure of a distribution line, at
-  or below that voltage.
+- the connectivity of the network for each failure of a line or transformer of
+  the distribution network, at or below that voltage at both ends.
 
 Without switching, a power flow would give the same unmet demand as
-connectivity for the failure of a distribution line: in radial operation, the
-failure cuts off the nodes downstream of the line and can only reduce the flows
-on the lines that remain in service. A power flow for each failure would also
-take about 60,000 to 120,000 core-hours (see the run times below).
+connectivity for the failure of a line or transformer of the distribution
+network: in radial operation, the failure cuts off the nodes downstream of it
+and can only reduce the flows on the lines and transformers that remain in
+service. A power flow for each failure would also take about 60,000 to 120,000
+core-hours (see the run times below).
 
 Lines above `max_radial_line_voltage_kv` in `config/energy/energy.yaml` are
 transmission lines, in meshed operation: in `inferred-provided`, the CEB 66 kV
@@ -116,7 +119,11 @@ distribution: 132 kV lines are transmission in Scotland but distribution in
 England and Wales. The default of 35 kV follows IEC 60038, the international
 standard of system voltages, which lists the systems up to 35 kV (such as 11,
 22 and 33 kV) apart from those above it. CEB runs its transmission at 66 kV and
-its distribution at 22 and 6.6 kV.
+its distribution at 22 and 6.6 kV. A transformer belongs to the network of its
+two buses: one between two buses above the setting to the transmission network,
+one with both buses at or below it, such as CEB's 22/6.6 kV transformers, to
+the distribution network. Those between the two, at the substations, fail with
+their substation.
 
 Keep the setting between the voltage of the distribution lines and that of the
 transmission lines. Lowered below the distribution lines (11 kV in the
@@ -125,8 +132,8 @@ every one of them in service, in meshed operation. The rule therefore stops
 with an error, before it builds the model, when lines of the estimated
 distribution network would enter the power flow. It warns when no line is above
 the setting, and `metadata.json` keeps the warning. The demand step, which
-finds the service areas along the lines at or below the setting, warns when
-they join fewer than 90% of the nodes to a supply point.
+finds the service areas along the lines and transformers at or below the
+setting, warns when they join fewer than 90% of the nodes to a supply point.
 
 The rule also warns, before it starts, when the power flow would take more than
 an hour on one core, as estimated from its numbers of buses and failures
@@ -136,25 +143,24 @@ an hour on one core, as estimated from its numbers of buses and failures
 
 For each failure, a linear optimal power flow (PyPSA) on the transmission lines
 and the transformers between them supplies as much demand as the remaining
-network allows. A transmission line that the network marks as out of service
-(`in_service` false) carries no flow. The distribution lines are left out: the
-demand of each substation's service area, from the demand shares above, sits on
-the substation's 66 kV bus, as do the plants assigned to the substation.
-Rodrigues, which has no CEB lines, is a single bus with all its plants and
-demand. The demand the power flow cannot supply is the unmet demand: demand
-minus supply, at each substation. On Rodrigues, the unmet demand of the single
-bus is split between the power stations' areas in proportion to their demand.
+network allows. A transmission line or transformer that the network marks as out
+of service (`in_service` false) carries no flow. The distribution network is
+left out: the demand of each substation's service area, from the demand shares
+above, sits on the substation's 66 kV bus, as do the plants assigned to the
+substation. Rodrigues, which has no CEB lines, is a single bus with all its
+plants and demand. The demand the power flow cannot supply is the unmet demand:
+demand minus supply, at each substation. On Rodrigues, the unmet demand of the
+single bus is split between the power stations' areas in proportion to their
+demand.
 
 A failed substation takes its buses out of the network, at every voltage, with
-the lines, transformers and plants connected to them, so the demand of its
-whole area is unmet. A transformer between two voltages of the power flow fails
-on its own; one between the transmission and distribution networks fails with
-its substation. Lines and plants carry no demand, so the unmet demand when one
-of them fails lies in the areas of the substations that the remaining network
-cannot fully supply. A transmission line made of several segments fails as a
-whole. A part of the network cut off from the rest keeps supply only if it has
-a thermal or hydro plant, because solar and wind farms disconnect when they
-lose the grid.
+the lines, transformers and plants connected to them, so the demand of its whole
+area is unmet. A transmission transformer fails on its own. Lines and plants
+carry no demand, so the unmet demand when one of them fails lies in the areas of
+the substations that the remaining network cannot fully supply. A transmission
+line made of several segments fails as a whole. A part of the network cut off
+from the rest keeps supply only if it has a thermal or hydro plant, because
+solar and wind farms disconnect when they lose the grid.
 
 A line keeps the rating and reactance the network gives it where the network
 marks them as given (`s_nom_inferred` and `x_inferred` false), as a network
@@ -180,23 +186,27 @@ names table, substations keep their ids.
 
 #### Connectivity
 
-The rule fails each distribution line with the distribution network in radial
-operation, the normal operation of distribution networks: each substation feeds
-its service area along the shortest paths through the area's lines, so that
-each node has one path to its substation, and the area's other lines and the
-lines between areas are open, as are the lines the network marks as out of
-service, such as a utility's normally open points. On Mauritius, 4,116 km of
+The rule fails each line and transformer of the distribution network, in
+radial operation, the normal operation of distribution networks: each
+substation feeds its service area along the shortest paths through the area's
+lines and transformers, so that each node has one path to its substation, and
+the area's other lines and transformers, and those between areas, are open, as
+are those the network marks as out of service, such as a utility's normally
+open points. On Mauritius, 4,116 km of
 the estimated network's 5,942 km are in service. Built along every road, the
 estimated network has 11,929 independent loops on Mauritius, about one for each
 block of streets: radial operation opens one line in each loop, and 17 more to
-split the network into the island's 18 service areas. A failed line cuts off
-the nodes downstream of it until it is repaired, and the demand the power flow
+split the network into the island's 18 service areas. A failed line or
+transformer cuts off the nodes downstream of it until it is repaired, and the
+demand the power flow
 supplies to them with nothing failed is unmet, less what a thermal or hydro
 plant among them can supply. Switching, by which an operator can restore supply
 to some of those nodes through another path before the repair, is not modelled.
-The connections that the build adds between a substation or plant and the
-nearest road are not failed separately: they fail with their substation or
-plant. The nodes of the distribution network are not failed either: each node
+The transformers within a substation, between its buses of the distribution
+network (such as its 22 kV and 6.6 kV buses), are not failed separately: they
+fail with the substation, as the connections that the build adds between a
+substation or plant and the nearest road fail with their substation or plant.
+The nodes of the distribution network are not failed either: each node
 is fed by one line in service, and the node's failure would cut off the same
 nodes as that line's failure.
 
@@ -333,15 +343,15 @@ The criticality rule reads its settings from `criticality` in
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `network` | inferred-provided | The network that `build_energy_criticality` analyses, with the region added: `inferred-provided` or `inferred-osm`. |
-| `max_radial_line_voltage_kv` | 35 | Lines above it are transmission lines in meshed operation (power flow); lines at or below it are distribution lines in radial operation (connectivity). The demand shares use it too. Keep it between the two voltages (see "Criticality" above). |
+| `max_radial_line_voltage_kv` | 35 | Lines above it, and the transformers between them, form the transmission network, in meshed operation (power flow); the lines and transformers at or below it form the distribution network, in radial operation (connectivity). The demand shares use it too. Keep it between the two voltages (see "Criticality" above). |
 | `grid_forming_carriers` | thermal, hydro | Carriers of the plants that can supply a part of the network cut off from the rest (grid-forming plants). |
 | `line_circuits` | `Power Transmission/ceb_line_circuits.csv` | Each CEB line's route, design voltage and circuits, for the power flow. Optional. |
 | `line_types` | 149-AL1/24-ST1A for lines designed for 66 kV, 243-AL1/39-ST1A for 132 kV | The PyPSA line type of one circuit, which sets a line's default rating and reactance in the power flow. |
 
 The components and service areas take their names from the network, which has
 them from `substation_names` at the top of the file. `criticality.csv` has a
-row for every component, distribution lines included, so it is the table to
-map. `unmet_peak_due_to_ratings_mw` gives the unmet demand that the ratings of
+row for every component, the distribution network included, so it is the table
+to map. `unmet_peak_due_to_ratings_mw` gives the unmet demand that the ratings of
 lines and transformers add to a failure solved by the power flow; it is zero
 for every failure with the default ratings.
 
@@ -351,14 +361,15 @@ for every failure with the default ratings.
   network:
   - `<network>.nc`: the [PyPSA](https://pypsa.org/) network, with its
     metadata (inputs, settings, checksums) in `<network>_metadata.json`;
-  - `geoparquet/`: the nodes and edges for GIS;
+  - `geoparquet/`: the nodes (buses, with their voltages) and edges (lines and
+    transformers, told apart by `component_type`) for GIS;
   - `inferred_distribution/`: for the inferred networks, the road network as
     CSV tables;
   - `generators.csv`, `lines.csv` and `validation.json`, for review;
     `validation.json` compares the network with CEB's published line length
     (479 km of 66 kV lines; 10,492 km of all lines) and installed capacity.
 - `data/processed/energy/<model_data>/demand/<network>/`:
-  - `service_areas.geoparquet`: the service area of each substation, with
+  - `service_areas.geoparquet`: the service area of each supply point, with
     its name;
   - `service_weights_substations.csv` and `service_weights_nodes.csv`: each
     area's and each node's share of its island's demand, with each area's
@@ -367,23 +378,24 @@ for every failure with the default ratings.
     source.
 - `data/results/energy/<date>-results/criticality/<network>/`, where `<date>`
   is the date of the pack:
-  - `criticality.csv`: one row per substation, transmission line, transformer,
-    plant and distribution line (`asset_type`), with `unmet_mwh_per_day` and
-    `unmet_peak_mw` when that component fails; `unmet_peak_due_to_ratings_mw`,
-    the part of `unmet_peak_mw` due to the ratings of lines and transformers,
-    empty for a distribution line; `in_service`, false for a distribution line
-    that radial operation leaves open; `method`, `power_flow` or
-    `connectivity`; `line_ids`, the network's lines that make up a transmission
-    line, or the distribution line itself; `inferred`, true where the network
-    marks the component as estimated, as it marks the distribution lines of the
-    inferred networks; and, for a line, `inferred_in_service`, true where the
-    analysis, not the network, set whether the line is in service. A
-    distribution line's `asset_id` is its `line_id` in the network's edges
-    layer;
+  - `criticality.csv`: one row per substation, transmission line,
+    transmission transformer, plant, distribution line and distribution
+    transformer (`asset_type`), with `unmet_mwh_per_day` and `unmet_peak_mw`
+    when that component fails; `unmet_peak_due_to_ratings_mw`, the part of
+    `unmet_peak_mw` due to the ratings of lines and transformers, empty for the
+    distribution network; `in_service`, false for a line or transformer of the
+    distribution network that radial operation leaves open; `method`,
+    `power_flow` or `connectivity`; `line_ids`, the network's lines that make
+    up a transmission line, or the distribution line itself; `inferred`, true
+    where the network marks the component as estimated, as it marks the
+    distribution lines of the inferred networks; and, for a line or
+    transformer, `inferred_in_service`, true where the analysis, not the
+    network, set whether it is in service. The `asset_id` of a distribution
+    line or transformer is its `asset_id` in the network's edges layer;
   - `criticality_by_area.csv`: one row for each failure and each service
-    area left with unmet demand, with the same two quantities; a distribution
-    line has one row, for its own area, and neither table lists the nodes it
-    cuts off. `area_bus_id` names the area by the bus of its substation (or
+    area left with unmet demand, with the same two quantities; a line or
+    transformer of the distribution network has one row, for its own area, and
+    neither table lists the nodes it cuts off. `area_bus_id` names the area by the bus of its substation (or
     power station, on Rodrigues), which `service_weights_nodes.csv` links to
     the nodes of the distribution network, and `area_name` by the substation's
     name. When demand is unmet with nothing failed, a failure can move that

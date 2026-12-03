@@ -28,8 +28,9 @@ from energy.criticality import DEFAULT_GRID_FORMING_CARRIERS, DEFAULT_MAX_RADIAL
     type=float,
     default=DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV,
     show_default=True,
-    help="Lines above this voltage are transmission lines in meshed operation (power flow); lines at or below it are "
-    "distribution lines in radial operation (connectivity).",
+    help="Lines above this voltage, and the transformers between them, form the transmission network in meshed "
+    "operation (power flow); the lines and transformers at or below it form the distribution network in radial "
+    "operation (connectivity).",
 )
 @click.option(
     "--grid-forming-carrier",

@@ -1,16 +1,18 @@
 """Unmet demand when one component fails (N-1 criticality): a linear optimal power flow for the meshed network,
 connectivity below it.
 
-``max_radial_line_voltage_kv`` (35 kV by default) splits the network. The lines above it are in meshed operation:
-each substation, transmission line, transformer and power plant is failed in turn and the network is solved as a
-linear optimal power flow (PyPSA, HiGHS) at peak and at average demand, first with nothing failed. The lines at or
-below it are distribution lines in radial operation: each is failed in turn from the connectivity of the network
-(``energy.connectivity``), which without switching gives the same unmet demand as a power flow. The power flow:
+``max_radial_line_voltage_kv`` (35 kV by default) splits the network. The lines above it, and the transformers between
+two buses above it, form the transmission network, in meshed operation: each substation, transmission line,
+transmission transformer and power plant is failed in turn and the network is solved as a linear optimal power flow
+(PyPSA, HiGHS) at peak and at average demand, first with nothing failed. The lines and transformers with neither end
+above it form the distribution network, in radial operation: each of its lines and transformers is failed in turn from
+the connectivity of the network (``energy.connectivity``), which without switching gives the same unmet demand as a
+power flow. The power flow:
 
-- Buses are the points where the lines and transformers above that voltage meet, at the voltage the network gives
-  them. A supply point's demand, and a plant, sit on the transmission bus that transformers join their bus to: of
-  those reached through the fewest transformers, the one of lowest voltage. An island without such lines (Rodrigues)
-  is one bus with all its plants and demand.
+- Buses are the points where the transmission lines and transformers meet, at the voltage the network gives them. A
+  supply point's demand, and a plant, sit on the transmission bus that transformers join their bus to: of those
+  reached through the fewest transformers, the one of lowest voltage. An island without transmission lines
+  (Rodrigues) is one bus with all its plants and demand.
 - A line's rating (``s_nom``) and reactance (``x``) are the ones the network gives it where the network marks them as
   given (``s_nom_inferred`` and ``x_inferred`` false). Otherwise they are defaults from the PyPSA line type of the
   line's design voltage: the line's number of circuits times the rating of one circuit at the line's nominal
@@ -18,11 +20,12 @@ below it are distribution lines in radial operation: each is failed in turn from
   (on Mauritius, ``ceb_line_circuits.csv``) gives each line's route, design voltage and circuits; without one, each
   line has one circuit, designed for the voltage it runs at. The segments of one route fail together; without a
   table, a route is the run of segments between two supply points, plants, transformers or junctions.
-- A transformer between two buses above that voltage has the rating and reactance the network gives it, and fails on
-  its own. A failed substation takes its transmission bus with it, and the buses that transformers join to that bus;
-  on an island that is one bus, it takes its own demand and plants. Transformers between the transmission and
-  distribution networks fail with their substation.
-- Lines the network marks as out of service (``in_service`` false) are open, left out of the power flow.
+- A transmission transformer has the rating and reactance the network gives it, and fails on its own. A failed
+  substation takes its transmission bus with it, and the buses that transformers join to that bus; on an island that
+  is one bus, it takes its own demand and plants. The transformers between the transmission and distribution networks
+  fail with their substation.
+- Lines and transformers the network marks as out of service (``in_service`` false) are open, left out of the power
+  flow.
 - After a failure, lines and transformers can carry up to their full rating: each failure is modelled, so no margin is
   kept for failures left out.
 - A supply point's demand is its share of its island's peak or average demand (``energy.demand``).
@@ -36,13 +39,13 @@ the points can add up to more than the total. Each failure gives two quantities:
 (MW), and the unmet energy per day of outage (MWh), which is the unmet demand at average demand over 24 hours. The
 per-day value is exact when whole areas lose supply and too low for shortfalls that occur only near peak. Each
 failure that leaves demand unmet at peak is solved again without the ratings of lines and transformers, to give the
-part due to the ratings. A distribution line's failure starts from the supply that the power flow gives each area
-with nothing failed.
+part due to the ratings. The failure of a line or transformer of the distribution network starts from the supply that
+the power flow gives each area with nothing failed.
 
 ``criticality.csv`` has a row for each component, with the ``method`` that gave it (``power_flow`` or
 ``connectivity``) and two markers of what the analysis assumed: ``inferred``, where the network marks the component
-as estimated rather than taken from data, and, for a line, ``inferred_in_service``, where the analysis, not the
-network, set whether the line is in service. The power flow is meant for the transmission network in meshed
+as estimated rather than taken from data, and, for a line or transformer, ``inferred_in_service``, where the analysis,
+not the network, set whether it is in service. The power flow is meant for the transmission network in meshed
 operation, so ``transmission_lines`` stops with an error when ``max_radial_line_voltage_kv`` puts lines of the
 estimated distribution network into it.
 """
@@ -60,7 +63,7 @@ import numpy as np
 import pandas as pd
 import pypsa
 
-from energy.connectivity import distribution_failures, given_in_service
+from energy.connectivity import distribution_failures, given_in_service, substation_buses
 from energy.demand import DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV
 
 logger = logging.getLogger(__name__)
@@ -76,7 +79,14 @@ TOLERANCE_MW = 1e-6
 HOURS_PER_DAY = 24
 LEVELS = ("peak", "average")
 QUANTITIES = ("unmet_mwh_per_day", "unmet_peak_mw")
-ASSET_TYPES = ("substation", "transmission_line", "transmission_transformer", "plant", "distribution_line")
+ASSET_TYPES = (
+    "substation",
+    "transmission_line",
+    "transmission_transformer",
+    "plant",
+    "distribution_line",
+    "distribution_transformer",
+)
 # Each component of the power flow, its markers and what its failure takes out (see failure_assets).
 FAILURE_COLUMNS = (
     "asset_id",
@@ -160,13 +170,13 @@ def _inferred(table: pd.DataFrame) -> pd.Series:
     return flags.where(flags.notna(), False).astype(bool)
 
 
-def is_transmission_line(network: pypsa.Network, max_radial_line_voltage_kv: float) -> pd.Series:
-    """Return, for each line of ``network``, whether it is a transmission line: above ``max_radial_line_voltage_kv``
-    at either end. The others are distribution lines."""
+def _ends_above(
+    branches: pd.DataFrame, network: pypsa.Network, max_radial_line_voltage_kv: float
+) -> tuple[pd.Series, pd.Series]:
+    """Return, for each line or transformer of ``branches``, whether its ``bus0`` and whether its ``bus1`` is above
+    ``max_radial_line_voltage_kv``."""
     voltage = network.buses["v_nom"].astype(float)
-    return network.lines["bus0"].map(voltage).gt(max_radial_line_voltage_kv) | network.lines["bus1"].map(voltage).gt(
-        max_radial_line_voltage_kv
-    )
+    return tuple(branches[end].map(voltage).gt(max_radial_line_voltage_kv) for end in ("bus0", "bus1"))
 
 
 def transmission_lines(network: pypsa.Network, max_radial_line_voltage_kv: float) -> pd.DataFrame:
@@ -177,7 +187,8 @@ def transmission_lines(network: pypsa.Network, max_radial_line_voltage_kv: float
     buses of two voltages, or when ``max_radial_line_voltage_kv``, set below the voltage of the distribution lines,
     puts lines of the estimated distribution network (``inferred``) into it.
     """
-    lines = network.lines[is_transmission_line(network, max_radial_line_voltage_kv)]
+    above0, above1 = _ends_above(network.lines, network, max_radial_line_voltage_kv)
+    lines = network.lines[above0 | above1]
     voltage0 = lines["bus0"].map(network.buses["v_nom"]).astype(float)
     voltage1 = lines["bus1"].map(network.buses["v_nom"]).astype(float)
     setting = f"max_radial_line_voltage_kv ({max_radial_line_voltage_kv:g} kV)"
@@ -194,22 +205,49 @@ def transmission_lines(network: pypsa.Network, max_radial_line_voltage_kv: float
 
 
 def transmission_transformers(network: pypsa.Network, max_radial_line_voltage_kv: float) -> pd.DataFrame:
-    """Return the transformers of the power flow: those between two buses above ``max_radial_line_voltage_kv``.
+    """Return the transmission transformers, those between two buses above ``max_radial_line_voltage_kv``: the
+    transformers of the power flow, and those the network marks as out of service.
 
     Raises ValueError when one of them has no rating (``s_nom``) or no reactance (``x``): the power flow takes both
     from the network.
     """
-    voltage = network.buses["v_nom"].astype(float)
-    transformers = network.transformers
-    above = transformers["bus0"].map(voltage).gt(max_radial_line_voltage_kv) & transformers["bus1"].map(voltage).gt(
-        max_radial_line_voltage_kv
-    )
-    transformers = transformers[above]
+    above0, above1 = _ends_above(network.transformers, network, max_radial_line_voltage_kv)
+    transformers = network.transformers[above0 & above1]
     for column, what in (("s_nom", "rating (s_nom, MVA)"), ("x", "reactance (x, per unit)")):
         missing = sorted(transformers.index[transformers[column].astype(float).le(0)])
         if missing:
             raise ValueError(f"transformers of the power flow need a {what} above zero: {missing[:5]}")
     return transformers
+
+
+def distribution_branches(network: pypsa.Network, max_radial_line_voltage_kv: float) -> pd.DataFrame:
+    """Return the lines and transformers of the distribution network: those with neither end above
+    ``max_radial_line_voltage_kv``.
+
+    Indexed by their ids, with ``asset_type`` (``distribution_line`` or ``distribution_transformer``), ``name`` (the
+    network's, or the id), ``inferred`` (see ``_inferred``), ``bus0``, ``bus1``, ``length`` (km; zero for a
+    transformer), ``source`` and ``in_service`` (see ``given_in_service``).
+    """
+    parts = []
+    for table, asset_type in ((network.lines, "distribution_line"), (network.transformers, "distribution_transformer")):
+        above0, above1 = _ends_above(table, network, max_radial_line_voltage_kv)
+        table = table[~above0 & ~above1]
+        parts.append(
+            pd.DataFrame(
+                {
+                    "asset_type": asset_type,
+                    "name": _names(table, "name"),
+                    "inferred": _inferred(table),
+                    "bus0": table["bus0"].astype(str),
+                    "bus1": table["bus1"].astype(str),
+                    "length": table["length"].astype(float) if "length" in table else 0.0,
+                    "source": table["source"].fillna("").astype(str) if "source" in table else "",
+                    "in_service": given_in_service(table),
+                },
+                index=table.index,
+            )
+        )
+    return pd.concat(parts)
 
 
 def _given(lines: pd.DataFrame, attribute: str, what: str) -> pd.Series:
@@ -358,8 +396,9 @@ def transmission_model(
         plant: model_bus(bus, str(buses.at[bus, "region"]), f"plant {plant}")
         for plant, bus in network.generators["bus"].astype(str).items()
     }
-    # A line the network marks as out of service carries no flow; its buses stay in the model.
-    in_service = meshed[~given_in_service(meshed).eq(False)]
+    # Lines and transformers the network marks as out of service carry no flow; their buses stay in the model.
+    lines_in_service = meshed[~given_in_service(meshed).eq(False)]
+    transformers_in_service = transformers[~given_in_service(transformers).eq(False)]
     # An island without lines is one bus, at the voltage of its supply points; with no lines on it, the
     # voltage does not enter the power flow.
     island_buses = sorted({bus for bus in supply_bus.values() if bus.startswith("island::")})
@@ -374,8 +413,10 @@ def transmission_model(
     ).rename_axis("bus_id")
     return TransmissionModel(
         pd.concat([model_buses, island_rows]).rename_axis("bus"),
-        _line_parameters(network, in_service, line_circuits, line_types, ends),
-        transformers[["bus0", "bus1", "s_nom", "x"]].astype({"bus0": str, "bus1": str, "s_nom": float, "x": float}),
+        _line_parameters(network, lines_in_service, line_circuits, line_types, ends),
+        transformers_in_service[["bus0", "bus1", "s_nom", "x"]].astype(
+            {"bus0": str, "bus1": str, "s_nom": float, "x": float}
+        ),
         network.generators[["p_nom", "carrier"]].assign(bus=pd.Series(plant_bus))[["bus", "p_nom", "carrier"]],
         supply_points,
     )
@@ -538,15 +579,15 @@ def failure_assets(
     model: TransmissionModel, network: pypsa.Network, line_circuits: pd.DataFrame | None = None
 ) -> pd.DataFrame:
     """Return the components to fail in the power flow: substations, transmission lines (one per route),
-    transformers and plants.
+    transmission transformers and plants.
 
     Columns: ``asset_id``, ``asset_type``, ``name``, ``island``; the markers ``inferred`` (the network marks the
-    component, or a segment of the line, as estimated) and, for a transmission line, ``inferred_in_service`` (the
-    network does not give every segment's ``in_service``); and what each failure takes out: ``lines``,
-    ``transformers``, ``buses``, ``plants`` and supply ``points``. A substation takes out its transmission bus and the
-    buses that transformers join to it; on an island that is one bus, it takes out its own demand and plants. A
-    substation, a transformer and a plant take the ``name`` the network gives them, and a transmission line the
-    ``ends`` column of ``line_circuits``; without them, their ids.
+    component, or a segment of the line, as estimated) and, for a transmission line or transformer,
+    ``inferred_in_service`` (the network does not give its ``in_service``, or that of every segment); and what each
+    failure takes out: ``lines``, ``transformers``, ``buses``, ``plants`` and supply ``points``. A substation takes out
+    its transmission bus and the buses that transformers join to it; on an island that is one bus, it takes out its own
+    demand and plants. A substation, a transformer and a plant take the ``name`` the network gives them, and a
+    transmission line the ``ends`` column of ``line_circuits``; without them, their ids.
     """
     kind = network.buses["kind"].astype(str)
     names = bus_names(network)
@@ -587,11 +628,18 @@ def failure_assets(
         )
     transformer_names = _names(network.transformers, "name")
     transformer_inferred = _inferred(network.transformers)
+    transformer_state_given = given_in_service(network.transformers).notna()
     for transformer, row in model.transformers.iterrows():
-        island = model.buses.at[row["bus0"], "island"]
-        name, inferred = transformer_names[transformer], transformer_inferred[transformer]
         rows.append(
-            _failure(transformer, "transmission_transformer", name, island, inferred, transformers=(transformer,))
+            _failure(
+                transformer,
+                "transmission_transformer",
+                transformer_names[transformer],
+                model.buses.at[row["bus0"], "island"],
+                transformer_inferred[transformer],
+                inferred_in_service=not transformer_state_given[transformer],
+                transformers=(transformer,),
+            )
         )
     plant_names = _names(network.generators, "name")
     plant_inferred = _inferred(network.generators)
@@ -706,56 +754,61 @@ def all_failures(
     grid_forming_carriers: tuple[str, ...] = DEFAULT_GRID_FORMING_CARRIERS,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
     """Fail each component at peak and at average demand: by power flow for the components of the power flow
-    (``assets``: substations, transmission lines, transformers and plants), and by connectivity for the distribution
-    lines.
+    (``assets``: substations, transmission lines, transmission transformers and plants), and by connectivity for the
+    lines and transformers of the distribution network.
 
     ``substation_weights`` and ``node_weights`` are ``service_weights_substations.csv`` and
     ``service_weights_nodes.csv``. Returns the rows of ``criticality.csv`` (``CRITICALITY_COLUMNS``), one per
-    component, with ``method`` (``power_flow`` or ``connectivity``), ``in_service`` (false for a distribution line
-    left open) and ``unmet_peak_due_to_ratings_mw`` (empty for a distribution line, which the power flow does not
-    include); the rows
-    of ``criticality_by_area.csv``, the two unmet quantities by component and service area (``area_bus_id`` and
-    ``area_name``) where either is above zero; and the totals for ``metadata.json``.
+    component, with ``method`` (``power_flow`` or ``connectivity``), ``in_service`` (false for a line or transformer of
+    the distribution network left open) and ``unmet_peak_due_to_ratings_mw`` (empty for the distribution network, which
+    the power flow does not include); the rows of ``criticality_by_area.csv``, the two unmet quantities by component
+    and service area (``area_bus_id`` and ``area_name``) where either is above zero; and the totals for
+    ``metadata.json``.
     """
     demand = {level: demand_by_supply_point(substation_weights, demand_levels, level) for level in LEVELS}
     power_flow_rows, power_flow_by_area, nothing_failed = power_flow_failures(
         model, assets, demand["peak"], demand["average"], grid_forming_carriers=grid_forming_carriers
     )
-    # Each distribution line's failure starts from the supply the power flow gives its area with nothing failed.
+    # The failure of a line or transformer of the distribution network starts from the supply the power flow gives its
+    # area with nothing failed.
     supplied_share = {
         level: (1.0 - nothing_failed[level] / demand[level].where(demand[level] > 0)).fillna(1.0).clip(0.0, 1.0)
         for level in LEVELS
     }
-    lines, not_joined, counts = distribution_failures(
-        network.lines[~is_transmission_line(network, max_radial_line_voltage_kv)],
+    branches = distribution_branches(network, max_radial_line_voltage_kv)
+    distribution_buses = network.buses.index[network.buses["v_nom"].astype(float).le(max_radial_line_voltage_kv)]
+    failed, not_joined, counts = distribution_failures(
+        branches,
         network.generators,
         node_weights,
         {level: island_demand(demand_levels, level) for level in LEVELS},
         grid_forming_carriers=grid_forming_carriers,
+        substations=substation_buses(network.transformers, model.supply_points.index, distribution_buses),
         supplied_share=supplied_share,
     )
 
     power_flow_rows = power_flow_rows.assign(in_service=True, method="power_flow")
+    branches = branches.loc[failed.index]
     distribution_rows = pd.DataFrame(
         {
-            "asset_id": lines.index,
-            "asset_type": "distribution_line",
-            "name": lines.index,
-            "island": lines["island"].to_numpy(),
-            "inferred": _inferred(network.lines).reindex(lines.index).to_numpy(),
-            "line_ids": lines.index,
-            "unmet_mwh_per_day": HOURS_PER_DAY * lines["unmet_average_mw"].to_numpy(),
-            "unmet_peak_mw": lines["unmet_peak_mw"].to_numpy(),
+            "asset_id": failed.index,
+            "asset_type": branches["asset_type"].to_numpy(),
+            "name": branches["name"].to_numpy(),
+            "island": failed["island"].to_numpy(),
+            "inferred": branches["inferred"].to_numpy(dtype=bool),
+            "line_ids": np.where(branches["asset_type"].eq("distribution_line"), failed.index, ""),
+            "unmet_mwh_per_day": HOURS_PER_DAY * failed["unmet_average_mw"].to_numpy(),
+            "unmet_peak_mw": failed["unmet_peak_mw"].to_numpy(),
             "unmet_peak_due_to_ratings_mw": np.nan,
-            "in_service": lines["in_service"].to_numpy(dtype=bool),
-            "inferred_in_service": lines["inferred_in_service"].to_numpy(dtype=bool),
+            "in_service": failed["in_service"].to_numpy(dtype=bool),
+            "inferred_in_service": failed["inferred_in_service"].to_numpy(dtype=bool),
             "method": "connectivity",
         }
     )
     summary = _sorted(pd.concat([power_flow_rows, distribution_rows], ignore_index=True))[list(CRITICALITY_COLUMNS)]
 
     distribution_by_area = distribution_rows[["asset_id", *QUANTITIES]].assign(
-        area_bus_id=lines["area_bus_id"].to_numpy()
+        area_bus_id=failed["area_bus_id"].to_numpy()
     )
     distribution_by_area = distribution_by_area[_leaves_demand_unmet(distribution_by_area)]
     by_area = pd.concat([power_flow_by_area, distribution_by_area], ignore_index=True)[
@@ -772,7 +825,7 @@ def all_failures(
             ),
             "unmet_peak_mw": round(float(nothing_failed["peak"].sum()) + not_joined["peak"], 3),
         },
-        "distribution_lines": counts,
+        "distribution_network": counts,
     }
     return summary, by_area, totals
 

@@ -2,12 +2,11 @@
 
 The rule compute_energy_criticality analyses the network named in its paths ({network}), with demand shares from
 workflow/0-preprocess/energy.smk and, if set, the line circuits table in the incoming folder (on Mauritius read from
-the CEB network map). It fails each substation, transmission line, transformer and plant and solves a linear
-optimal power flow on the lines and transformers above max_radial_line_voltage_kv (src/energy/criticality.py), and
-fails each distribution line, at or below it, from the connectivity of the network (src/energy/connectivity.py). The
-target rule
-build_energy_criticality asks for the tables of the network set by criticality.network, in the data folder set by
-data_root, so `snakemake -c1 build_energy_criticality` runs it.
+the CEB network map). It fails each substation, transmission line, transmission transformer and plant and solves a
+linear optimal power flow on the lines and transformers above max_radial_line_voltage_kv (src/energy/criticality.py),
+and fails each line and transformer of the distribution network, at or below it, from the connectivity of the network
+(src/energy/connectivity.py). The target rule build_energy_criticality asks for the tables of the network set by
+criticality.network, in the data folder set by data_root, so `snakemake -c1 build_energy_criticality` runs it.
 
 Settings are under criticality in config/energy/energy.yaml; the method is in docs/src/infrastructure-energy.md.
 """
@@ -27,9 +26,9 @@ CRITICALITY_DIR = f"{{data}}/results/energy/{results_name(ENERGY)}/criticality/{
 rule compute_energy_criticality:
     """
     Fail each component of a network in turn and record the unmet demand at peak (MW) and per day of outage (MWh, at
-    average demand): each substation, transmission line, transformer and plant by a linear optimal power flow on the
-    lines and transformers above max_radial_line_voltage_kv, and each distribution line, at or below it, from the
-    connectivity of the network, in radial operation without switching.
+    average demand): each substation, transmission line, transmission transformer and plant by a linear optimal power
+    flow on the lines and transformers above max_radial_line_voltage_kv, and each line and transformer of the
+    distribution network, at or below it, from the connectivity of the network, in radial operation without switching.
 
     Test with:
     snakemake -c1 data/results/energy/<date>-results/criticality/inferred-provided-mauritius-rodrigues/criticality.csv

@@ -232,12 +232,13 @@ def test_unmet_demand_of_a_failure_is_the_rise_in_the_total():
     assert summary.set_index("asset_id").at["R2", "unmet_peak_mw"] == pytest.approx(25.0)
 
 
-def _inputs(tmp_path):
-    """Write the network, circuits, weights and demand levels; return them as build_criticality arguments.
+def _inputs(tmp_path, network=None):
+    """Write the network (``_network`` unless given), circuits, weights and demand levels; return them as
+    build_criticality arguments.
 
     Each supply point is a node of its own service area, so the 11 kV road line between A and B joins two areas.
     """
-    _network().export_to_netcdf(tmp_path / "network.nc")
+    (network or _network()).export_to_netcdf(tmp_path / "network.nc")
     _line_circuits().reset_index().to_csv(tmp_path / "circuits.csv", index=False)
     shares = [10 / 60, 20 / 60, 30 / 60, 0.5, 0.5]
     weights = pd.DataFrame(
@@ -481,3 +482,53 @@ def test_lines_the_network_marks_as_out_of_service_carry_no_flow():
     assert unmet_demand(model, _demand())["bus::SUB_C"] == pytest.approx(30.0)
     assets = failure_assets(model, network, _line_circuits()).set_index("asset_id")
     assert assets.at["R1", "inferred_in_service"] == False  # noqa: E712, the network gives A - B's state
+
+
+def test_a_distribution_transformer_fails_alone_and_a_substations_transformer_with_the_substation(tmp_path):
+    network = _network()
+    # Substation A also has a 6.6 kV bus, joined to its 11 kV bus by transformer t_a; an 11 kV feeder from A ends at a
+    # transformer, t_d1, to a 6.6 kV node.
+    buses = pd.DataFrame(
+        {"x": 57.0, "y": [-20.01, -20.02, -20.02], "v_nom": [6.6, 11.0, 6.6], "region": "mauritius"},
+        index=["lv::A", "d1", "lv::d1"],
+    )
+    network.import_components_from_dataframe(buses, "Bus")
+    feeder = pd.DataFrame(
+        {"bus0": ["bus::SUB_A"], "bus1": ["d1"], "length": [1.0], "x": [0.4], "s_nom": [5.0], "source": ["osm"]},
+        index=["feeder_a"],
+    )
+    network.import_components_from_dataframe(feeder, "Line")
+    step_down = pd.DataFrame(
+        {"bus0": ["bus::SUB_A", "d1"], "bus1": ["lv::A", "lv::d1"], "s_nom": 1.0, "x": 0.1, "name": ["", "D1"]},
+        index=["t_a", "t_d1"],
+    )
+    network.import_components_from_dataframe(step_down, "Transformer")
+    inputs = _inputs(tmp_path, network)
+    # A's 10 MW at peak: 4 MW at its 11 kV bus, 2 MW at its 6.6 kV bus and 4 MW beyond the feeder's transformer.
+    nodes = pd.read_csv(inputs["node_weights_path"])
+    nodes.loc[nodes["bus_id"].eq("bus::SUB_A"), "service_weight"] = 4 / 60
+    a_nodes = pd.DataFrame(
+        {
+            "bus_id": ["lv::A", "d1", "lv::d1"],
+            "island": "mauritius",
+            "service_weight": [2 / 60, 0.0, 4 / 60],
+            "area_bus_id": "bus::SUB_A",
+        }
+    )
+    pd.concat([nodes, a_nodes]).to_csv(inputs["node_weights_path"], index=False)
+
+    outputs = build_criticality(
+        **inputs, line_circuits_path=tmp_path / "circuits.csv", output_dir=tmp_path / "criticality"
+    )
+
+    summary = pd.read_csv(outputs.criticality).set_index("asset_id")
+    failed = summary.loc[["feeder_a", "t_d1"]]
+    assert failed["asset_type"].tolist() == ["distribution_line", "distribution_transformer"]
+    assert failed["method"].tolist() == ["connectivity", "connectivity"]
+    assert failed["unmet_peak_mw"].tolist() == pytest.approx([4.0, 4.0])
+    assert summary.at["t_d1", "name"] == "D1"
+    assert pd.isna(summary.at["t_d1", "line_ids"])  # a transformer has no line segments
+    assert "t_a" not in summary.index  # within substation A, so it fails with A
+    metadata = json.loads(outputs.metadata.read_text())
+    assert metadata["distribution_network"]["within_substations"] == 1
+    assert metadata["warnings"] == []

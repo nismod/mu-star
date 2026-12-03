@@ -55,7 +55,7 @@ def test_distribution_lines_run_radially_cut_off_the_nodes_downstream_of_them():
     assert table.at["l13", "unmet_average_mw"] == pytest.approx(20.0)
     assert table.at["tie", "area_bus_id"] == ""
     assert not_joined == {"peak": 0.0, "average": 0.0}
-    assert counts == {"in_service": 3, "between_areas": 1, "connections_to_roads": 2}
+    assert counts == {"in_service": 3, "between_areas": 1, "connections_to_roads": 2, "within_substations": 0}
 
     # A 30 MW thermal plant at d4 keeps d4 supplied, and supplies 30 of the 40 MW downstream of l13.
     network.import_components_from_dataframe(
@@ -110,3 +110,30 @@ def test_lines_the_network_marks_as_out_of_service_stay_open():
         "l34": True,
         "tie": True,
     }
+
+
+def test_a_transformer_fails_like_a_line_unless_it_is_within_a_substation():
+    network, weights = _feeders()
+    demand = {"peak": pd.Series({"mauritius": 100.0}), "average": pd.Series({"mauritius": 50.0})}
+    # Transformer ts joins S's bus to a second bus of its substation, s2; transformer t4 feeds e1 from d4.
+    transformers = pd.DataFrame(
+        {"bus0": ["bus::S", "d4"], "bus1": ["s2", "e1"], "length": 0.0, "source": ""}, index=["ts", "t4"]
+    )
+    branches = pd.concat([network.lines[["bus0", "bus1", "length", "source"]], transformers])
+    extra_nodes = pd.DataFrame(
+        {"bus_id": ["s2", "e1"], "service_weight": [0.0, 0.1], "area_bus_id": "bus::S", "island": "mauritius"}
+    )
+
+    table, _, counts = distribution_failures(
+        branches,
+        network.generators,
+        pd.concat([weights, extra_nodes], ignore_index=True),
+        demand,
+        grid_forming_carriers=GRID_FORMING_CARRIERS,
+        substations={"bus::S": {"bus::S", "s2"}, "bus::T": {"bus::T"}},
+    )
+
+    # t4 cuts off e1 (10 MW), and l34 now d4 and e1 (30 MW); ts fails with substation S, so it has no row.
+    assert table.loc[["t4", "l34"], "unmet_peak_mw"].tolist() == pytest.approx([10.0, 30.0])
+    assert "ts" not in table.index
+    assert counts["within_substations"] == 1

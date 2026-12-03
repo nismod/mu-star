@@ -4,12 +4,13 @@ The method is PyPSA-Earth's ``build_demand_profiles.upsample`` (0.6 GDP + 0.4 po
 VIIRS night-light radiance in place of GDP as the measure of economic activity: a GDP raster is
 too coarse for a 50 km island.
 
-1. Each substation serves the nodes nearer to it along the distribution lines (the lines at or below
-   ``max_radial_line_voltage_kv``) than to any other substation. An island with no substation
-   (Rodrigues) is served from its power stations. A node that the distribution lines do not join to
-   any supply point gets no demand; it is counted in the area of the supply point nearest in a
-   straight line. A substation's service area is the part of its island nearer to its nodes than to
-   any other node.
+1. Each supply point serves the nodes nearer to it along the distribution network (the lines and
+   transformers with neither end above ``max_radial_line_voltage_kv``) than to any other supply point.
+   The supply points are the substations that transformers join to the transmission network; an island
+   without one (Rodrigues) is served from its substations, or from its power stations if it has none. A
+   node that the distribution network does not join to any supply point gets no demand; it is counted
+   in the area of the supply point nearest in a straight line. A supply point's service area is the
+   part of its island nearer to its nodes than to any other node.
 2. Each raster cell goes to the nearest node joined to a supply point. An area's score is
    ``0.6 * radiance + 0.4 * population`` (default weights), each term being the area's fraction of the
    total over its island's areas. Scores are normalised again into shares that add to one on each
@@ -29,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import geopandas as gpd
+import networkx as nx
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
@@ -39,7 +41,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
 from shapely.geometry import MultiPoint
 
-from energy.connectivity import given_in_service
+from energy.connectivity import given_in_service, substation_buses
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +50,8 @@ DEFAULT_WEIGHTS = {"nightlights": 0.6, "population": 0.4}
 # Lines at or below this voltage are distribution lines. IEC 60038 lists three-phase systems up to 35 kV
 # apart from those above it; see config/energy/energy.yaml.
 DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV = 35.0
-MIN_LENGTH_KM = 1e-6  # for line segments of almost no length, so that every line counts as joined
-# Below this share of nodes joined to a supply point by the distribution lines, road_areas warns.
+MIN_LENGTH_KM = 1e-6  # for lines of almost no length, and transformers, so that each counts as joined
+# Below this share of nodes joined to a supply point by the distribution network, road_areas warns.
 MIN_JOINED_SHARE = 0.9
 METHOD_NOTE = (
     "PyPSA-Earth's build_demand_profiles.upsample (0.6 GDP + 0.4 population), "
@@ -90,19 +92,49 @@ def distribution_key(scores: pd.DataFrame, *, weights: dict[str, float] | None =
     return _normalised(combined)
 
 
-def supply_points(nodes: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
-    """Return the supply points: ``substation`` nodes, or an island's ``generator`` nodes if it has none.
+def _bus_voltage(nodes: gpd.GeoDataFrame) -> pd.Series:
+    """Return each node's voltage (``model_v_nom_kv``, kV), by ``bus_id``."""
+    return pd.Series(nodes["model_v_nom_kv"].astype(float).to_numpy(), index=nodes["bus_id"].astype(str).to_numpy())
 
-    ``nodes`` needs ``bus_id``, ``kind`` and point geometry; ``region`` separates the islands (one
-    island, ``all``, if absent) and is returned as ``island``, and ``name``, if present, is kept. Nodes at the same
-    point (a station and its rooftop PV) count once.
+
+def _transformers(edges: pd.DataFrame | None) -> pd.DataFrame:
+    """Return the transformers of an edge layer: the edges whose ``component_type`` is ``Transformer``."""
+    if edges is None or "component_type" not in edges:
+        return pd.DataFrame(columns=["bus0", "bus1"])
+    return edges[edges["component_type"].eq("Transformer")]
+
+
+def supply_points(
+    nodes: gpd.GeoDataFrame,
+    edges: pd.DataFrame | None = None,
+    *,
+    max_radial_line_voltage_kv: float = DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV,
+) -> gpd.GeoDataFrame:
+    """Return the supply points, where the transmission network feeds the distribution network.
+
+    On an island with buses above ``max_radial_line_voltage_kv`` (the transmission network), they are the
+    ``substation`` nodes that are such buses or that transformers (the ``edges`` whose ``component_type`` is
+    ``Transformer``) join to one; a substation that transformers do not join to the transmission network is a node of
+    the distribution network. On another island they are its ``substation`` nodes, or its ``generator`` nodes if it has
+    none. ``nodes`` needs ``bus_id``, ``kind``, ``model_v_nom_kv`` and point geometry; ``region`` separates the islands
+    (one island, ``all``, if absent) and is returned as ``island``, and ``name``, if present, is kept. Nodes at the
+    same point (a station and its rooftop PV) count once.
     """
     kind = nodes["kind"].astype(str)
     region = _islands(nodes)
+    above = _bus_voltage(nodes).gt(max_radial_line_voltage_kv).to_numpy()
+    transmission = set(nodes["bus_id"].astype(str)[above])
+    graph = nx.Graph()
+    graph.add_nodes_from(transmission)
+    transformers = _transformers(edges)
+    graph.add_edges_from(zip(transformers["bus0"].astype(str), transformers["bus1"].astype(str)))
+    fed = set().union(*(part for part in nx.connected_components(graph) if part & transmission))
     chosen = []
     for name, index in nodes.groupby(region, sort=True).groups.items():
         members = nodes.loc[index]
         candidates = members[kind.loc[index].eq("substation").to_numpy()]
+        if above[nodes.index.get_indexer(index)].any():
+            candidates = candidates[candidates["bus_id"].astype(str).isin(fed).to_numpy()]
         if candidates.empty:
             candidates = members[kind.loc[index].eq("generator").to_numpy()]
         if candidates.empty:
@@ -125,42 +157,53 @@ def road_areas(
     *,
     max_radial_line_voltage_kv: float = DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV,
 ) -> pd.DataFrame:
-    """Return the supply point of each node: the one nearest along the distribution lines.
+    """Return the supply point of each node: the one nearest along the distribution network.
 
-    The distribution lines are the ``edges`` at or below ``max_radial_line_voltage_kv`` (``model_v_nom_kv``),
-    other than those the network marks as out of service (``in_service`` false), measured by ``length_km``. A node
-    that they do not join to any of the supply ``points`` takes the supply point nearest in a straight line on its
-    island. One row per node, indexed by ``bus_id``: ``area_bus_id`` and ``reached`` (whether the distribution lines
-    join the node to its supply point). Warns when they join fewer than ``MIN_JOINED_SHARE`` of the nodes, as when
-    the setting is below the voltage of the distribution lines.
+    The distribution network is the ``edges``, lines and transformers, whose two buses are at or below
+    ``max_radial_line_voltage_kv`` (``model_v_nom_kv`` of ``nodes``), other than those the network marks as out of
+    service (``in_service`` false), measured by ``length_km`` (none for a transformer). Each supply point feeds it from
+    the buses of its substation (see ``energy.connectivity.substation_buses``). A node that it does not join to any of
+    the supply ``points`` takes the supply point nearest in a straight line on its island. One row per node, indexed by
+    ``bus_id``: ``area_bus_id`` and ``reached`` (whether the distribution network joins the node to its supply point).
+    Warns when it joins fewer than ``MIN_JOINED_SHARE`` of the nodes, as when the setting is below the voltage of the
+    distribution lines.
     """
     bus_ids = nodes["bus_id"].astype(str).to_numpy()
     position = pd.Series(np.arange(len(bus_ids)), index=bus_ids)
-    lines = edges[edges["model_v_nom_kv"].astype(float) <= max_radial_line_voltage_kv]
-    lines = lines[lines["bus0"].astype(str).isin(position.index) & lines["bus1"].astype(str).isin(position.index)]
-    lines = lines[~given_in_service(lines).eq(False)]
-    end0 = position[lines["bus0"].astype(str)].to_numpy()
-    end1 = position[lines["bus1"].astype(str)].to_numpy()
+    voltage = _bus_voltage(nodes)
+    distribution_buses = set(voltage.index[voltage.le(max_radial_line_voltage_kv)])
+    branches = edges[
+        edges["bus0"].astype(str).isin(distribution_buses) & edges["bus1"].astype(str).isin(distribution_buses)
+    ]
+    branches = branches[~given_in_service(branches).eq(False)]
+    end0 = position[branches["bus0"].astype(str)].to_numpy()
+    end1 = position[branches["bus1"].astype(str)].to_numpy()
     pairs = pd.DataFrame(
         {
             "low": np.minimum(end0, end1),
             "high": np.maximum(end0, end1),
-            "km": np.maximum(lines["length_km"].astype(float).to_numpy(), MIN_LENGTH_KM),
+            "km": np.maximum(branches["length_km"].astype(float).fillna(0.0).to_numpy(), MIN_LENGTH_KM),
         }
     )
     pairs = pairs[pairs["low"] != pairs["high"]].groupby(["low", "high"], as_index=False)["km"].min()
     graph = coo_matrix((pairs["km"], (pairs["low"], pairs["high"])), shape=(len(bus_ids), len(bus_ids))).tocsr()
-    sources = position[points["bus_id"].astype(str)].to_numpy()
-    distance, _, source = dijkstra(graph, directed=False, indices=sources, min_only=True, return_predecessors=True)
+    substations = substation_buses(_transformers(edges), points["bus_id"], distribution_buses)
+    feeding = pd.Series(
+        {position[bus]: point for point, buses in substations.items() for bus in sorted(buses) if bus in position.index}
+    )
+    distance, _, source = dijkstra(
+        graph, directed=False, indices=feeding.index.to_numpy(), min_only=True, return_predecessors=True
+    )
     reached = np.isfinite(distance)
     if len(reached) and reached.mean() < MIN_JOINED_SHARE:
         logger.warning(
-            f"The lines at or below max_radial_line_voltage_kv ({max_radial_line_voltage_kv:g} kV) join only "
-            f"{reached.mean():.0%} of the nodes to a supply point; the others get no demand. Keep the setting at or "
-            "above the voltage of the distribution lines."
+            f"The lines and transformers at or below max_radial_line_voltage_kv ({max_radial_line_voltage_kv:g} kV) "
+            f"join only {reached.mean():.0%} of the nodes to a supply point; the others get no demand. Keep the "
+            "setting at or above the voltage of the distribution lines."
         )
     areas = pd.DataFrame(
-        {"area_bus_id": np.where(reached, bus_ids[np.maximum(source, 0)], ""), "reached": reached}, index=bus_ids
+        {"area_bus_id": np.where(reached, feeding.reindex(source).fillna("").to_numpy(), ""), "reached": reached},
+        index=bus_ids,
     )
 
     if (~reached).any():
@@ -307,7 +350,8 @@ def build_demand_shares(
 ) -> DemandOutputs:
     """Write one network's service areas, demand shares and demand levels to ``output_dir``.
 
-    ``nodes_path`` and ``edges_path`` are the network's node and edge GeoParquet layers.
+    ``nodes_path`` and ``edges_path`` are the network's node and edge GeoParquet layers; the edges are its lines and
+    transformers.
     ``demand_levels_path`` has ``level``, ``island`` and ``demand_mw`` for every island. Writes
     ``service_areas.geoparquet``, ``service_weights_substations.csv``, ``service_weights_nodes.csv``,
     ``demand_levels.csv`` (a copy of ``demand_levels_path``) and ``metadata.json``. Shares add to one on
@@ -315,9 +359,10 @@ def build_demand_shares(
     """
     weights = dict(DEFAULT_WEIGHTS if weights is None else weights)
     nodes = gpd.read_parquet(nodes_path)
-    if "bus_id" not in nodes or "kind" not in nodes:
-        raise ValueError("nodes layer must contain bus_id and kind")
-    columns = ["bus0", "bus1", "model_v_nom_kv", "length_km", "in_service"]
+    missing_node_columns = {"bus_id", "kind", "model_v_nom_kv"} - set(nodes.columns)
+    if missing_node_columns:
+        raise ValueError(f"nodes layer must contain {sorted(missing_node_columns)}")
+    columns = ["bus0", "bus1", "component_type", "length_km", "in_service"]
     edges = pd.read_parquet(edges_path, columns=[name for name in columns if name in pq.read_schema(edges_path).names])
     rasters = {"population": Path(population_path), "nightlights": Path(nightlights_path)}
     levels = pd.read_csv(demand_levels_path, comment="#")
@@ -325,7 +370,7 @@ def build_demand_shares(
     if missing_columns:
         raise ValueError(f"{demand_levels_path}: missing columns {sorted(missing_columns)}")
 
-    points = supply_points(nodes)
+    points = supply_points(nodes, edges, max_radial_line_voltage_kv=max_radial_line_voltage_kv)
     area_islands = points.set_index("bus_id")["island"]
     missing_islands = set(area_islands) - set(levels["island"].astype(str))
     if missing_islands:

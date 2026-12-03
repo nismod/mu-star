@@ -455,7 +455,7 @@ rule fetch_energy_population:
 rule build_energy_demand:
     """
     Estimate the demand share of each substation and node of a network, the
-    area each substation supplies along the distribution lines, and the peak
+    area each substation supplies along the distribution network, and the peak
     and average demand.
 
     Test with:

@@ -24,7 +24,8 @@ from energy.demand import DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV, build_demand_share
     type=float,
     default=DEFAULT_MAX_RADIAL_LINE_VOLTAGE_KV,
     show_default=True,
-    help="Lines at or below this voltage are the distribution lines along which areas are measured.",
+    help="The lines and transformers at or below this voltage form the distribution network, along which areas are "
+    "measured.",
 )
 def main(
     nodes,
