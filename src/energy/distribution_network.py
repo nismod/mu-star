@@ -1,10 +1,7 @@
-"""Build the inferred distribution graph: roads as candidate lines, power assets connected to them.
+"""Build the estimated distribution network: roads as lines, power assets joined to the nearest road point.
 
-The graph is topology only. Road segments become edges between junction nodes,
-provided or OSM power assets become root nodes, and each asset is connected to
-the nearest point on the nearest road (splitting that road there) when it lies
-within ``max_anchor_distance_m``. No power flow is run and nothing here is a
-confirmed engineering asset; every node and edge is labelled ``inferred``.
+The graph holds connections only (``stage="connectivity_only"``), no voltages or ratings. Road nodes
+and all edges have ``inferred=True``; power-asset nodes (CEB or OpenStreetMap) have ``inferred=False``.
 """
 
 from __future__ import annotations
@@ -26,10 +23,10 @@ from shapely.ops import substring
 GEOGRAPHIC_CRS = "EPSG:4326"
 DEFAULT_MAX_ANCHOR_DISTANCE_M = 1000.0
 WGS84_GEOD = Geod(ellps="WGS84")
-# Coordinates are rounded to 6 decimal degrees (about 0.1 m) to make node keys.
+# Node keys round coordinates to 6 decimal places of a degree (about 0.1 m).
 NODE_KEY_DECIMALS = 6
-# An asset projecting within this distance of a road end reuses that end node
-# instead of splitting the road.
+# A connection point within this distance of a line end uses the end node instead of splitting the line, and
+# an asset within this distance of a line is on it: the line ends at the asset, with no connecting line.
 SPLIT_SNAP_TOLERANCE_M = 1.0
 
 
@@ -41,7 +38,7 @@ class InferredDistributionOutputs:
 
 
 def node_key(x: float, y: float) -> str:
-    """Node id for a road junction at geographic coordinates ``x``, ``y``."""
+    """Return the node id of a road junction at longitude ``x``, latitude ``y``."""
     return f"dist::{round(x, NODE_KEY_DECIMALS)}::{round(y, NODE_KEY_DECIMALS)}"
 
 
@@ -51,19 +48,15 @@ def line_endpoints(line: LineString) -> tuple[tuple[float, float], tuple[float, 
 
 
 def geodesic_length_km(line: LineString) -> float:
-    """Measure a geographic line on the WGS84 ellipsoid (no UTM zone assumption)."""
+    """Return the length in km of a lon/lat line, measured on the WGS84 ellipsoid (no UTM zone needed)."""
     return abs(float(WGS84_GEOD.geometry_length(line))) / 1000
 
 
 def _asset_node_id(row) -> str:
-    """Graph node id for a power asset row: ``bus::<id>`` for substations, ``asset::<id>`` otherwise."""
+    """Return a power asset's node id: ``bus::<id>`` for a substation, ``asset::<id>`` otherwise."""
     asset_id = str(getattr(row, "asset_id", getattr(row, "bus_id", "")))
     asset_kind = str(getattr(row, "asset_kind", getattr(row, "kind", "substation"))).lower()
     return f"{'bus' if asset_kind == 'substation' else 'asset'}::{asset_id}"
-
-
-def _distribution_nodes(graph: nx.MultiGraph) -> list[str]:
-    return [node for node, attrs in graph.nodes(data=True) if attrs.get("kind") == "distribution_node"]
 
 
 def _add_junction(graph: nx.MultiGraph, node: str, x: float, y: float, *, source: str, region: object) -> None:
@@ -82,7 +75,7 @@ def _add_junction(graph: nx.MultiGraph, node: str, x: float, y: float, *, source
 
 
 def _add_distribution_lines(graph: nx.MultiGraph, lines: gpd.GeoDataFrame | None, *, source: str) -> None:
-    """Add every LineString as an edge keyed by its edge id; parallel roads stay separate edges."""
+    """Add each LineString as an edge keyed by its id (``osm_000001`` etc.), so parallel lines stay separate."""
     if lines is None or lines.empty:
         return
     prepared = lines.to_crs(GEOGRAPHIC_CRS).explode(index_parts=False)
@@ -121,6 +114,21 @@ def _edge_table(graph: nx.MultiGraph, sources: set[str] | None = None) -> pd.Dat
     return pd.DataFrame(rows, columns=["u", "v", "key", "geometry"])
 
 
+def _oriented_ends(graph: nx.MultiGraph, u: str, v: str, geometry: LineString) -> tuple[str, str]:
+    """Return the edge's two end nodes in the order its geometry runs.
+
+    networkx may list an undirected edge's ends either way round (about a third of roads come out
+    reversed). Cut distances are measured from the geometry's first point, so that end must come
+    first, or a connection near the start of a line is attached to its far end.
+    """
+    first_x, first_y = geometry.coords[0][:2]
+
+    def gap(node: str) -> float:
+        return abs(float(graph.nodes[node]["x"]) - first_x) + abs(float(graph.nodes[node]["y"]) - first_y)
+
+    return (u, v) if gap(u) <= gap(v) else (v, u)
+
+
 def _split_edge_at(
     graph: nx.MultiGraph,
     u: str,
@@ -130,19 +138,19 @@ def _split_edge_at(
     metric_line: LineString,
     to_geographic,
 ) -> list[str]:
-    """Replace edge ``(u, v, key)`` by consecutive pieces cut at the given distances along ``metric_line``.
+    """Replace edge ``(u, v, key)`` by pieces cut at the distances in ``split_points_m``.
 
-    ``split_points_m`` holds ``(distance_along_m, asset_node, geographic_point)``
-    sorted by distance. Returns the junction node created (or reused) for each
-    split point, in the same order.
+    ``split_points_m`` holds ``(metres along metric_line, asset node, lon/lat point)``, sorted by
+    distance. Returns the junction node made or reused for each cut, in the same order.
     """
     attrs = dict(graph.edges[u, v, key])
+    u, v = _oriented_ends(graph, u, v, attrs["geometry"])
     source = attrs.get("source")
     region = attrs.get("region")
     edge_id = attrs["edge_id"]
     length_m = metric_line.length
 
-    # Node for each cut; road ends are reused when the cut is within the snap tolerance.
+    # A cut within SPLIT_SNAP_TOLERANCE_M of a line end uses that end node.
     cut_nodes: list[str] = []
     cut_positions: list[float] = []
     for distance_m, _, point in split_points_m:
@@ -182,6 +190,13 @@ def _split_edge_at(
     return cut_nodes
 
 
+def _move_lines_to_asset(graph: nx.MultiGraph, junction: str, asset_node: str) -> None:
+    """Attach every line at ``junction`` to ``asset_node`` instead, and remove the junction."""
+    for _, other, key, attrs in list(graph.edges(junction, keys=True, data=True)):
+        graph.add_edge(asset_node, other, key=key, **attrs)
+    graph.remove_node(junction)
+
+
 def _anchor_assets(
     graph: nx.MultiGraph,
     assets: gpd.GeoDataFrame,
@@ -189,11 +204,12 @@ def _anchor_assets(
     max_anchor_distance_m: float,
     anchor_to_each_line_source: bool,
 ) -> None:
-    """Connect each asset to the nearest point on the nearest road within ``max_anchor_distance_m``.
+    """Connect each asset to the nearest point on the nearest line within ``max_anchor_distance_m``.
 
-    With ``anchor_to_each_line_source`` an asset gets one connection per line
-    source (for example the nearest OSM road *and* the nearest provided
-    transmission line), which is how a substation joins both levels.
+    With ``anchor_to_each_line_source`` an asset gets one connection per line ``source``, so a
+    substation joins both the OSM roads and the CEB 66 kV lines. An asset on a line (within
+    ``SPLIT_SNAP_TOLERANCE_M``) needs no connection: the line ends at the asset's node. Where two
+    assets are on the same point of a line, a substation takes that point before a plant.
     """
     edges = _edge_table(graph)
     asset_nodes = [_asset_node_id(row) for row in assets.itertuples()]
@@ -214,9 +230,9 @@ def _anchor_assets(
         return gpd.GeoSeries([geometry], crs=metric_crs).to_crs(GEOGRAPHIC_CRS).iloc[0]
 
     groups = sorted(set(source_of_edge.dropna())) if anchor_to_each_line_source else ["all"]
-    # (edge row index) -> list of (distance along, asset node, geographic point)
+    # edge row -> [(metres along the line, asset node, lon/lat point)]
     cuts: dict[int, list[tuple[float, str, Point]]] = {}
-    anchor_requests: list[tuple[str, int, float, str]] = []  # asset node, edge row, distance, source label
+    anchor_requests: list[tuple[str, int, float, str]] = []  # (asset node, edge row, distance in m, line source)
     for group in groups:
         member_rows = np.flatnonzero(source_of_edge.eq(group).to_numpy()) if group != "all" else np.arange(len(edges))
         tree = shapely.STRtree(edges_metric.to_numpy()[member_rows])
@@ -234,7 +250,7 @@ def _anchor_assets(
             cuts.setdefault(edge_row, []).append((along_m, asset_node, snapped))
             anchor_requests.append((asset_node, edge_row, distance_m, group))
 
-    # Distance to the nearest road for assets left unanchored, for review.
+    # For unconnected assets, record the distance to the nearest line, for review.
     tree_all = shapely.STRtree(edges_metric.to_numpy())
     anchored_nodes = {request[0] for request in anchor_requests}
     unanchored = [n for n in asset_nodes if n not in anchored_nodes]
@@ -246,7 +262,7 @@ def _anchor_assets(
         for node, distance_m in zip(unanchored, distances, strict=True):
             graph.nodes[node]["anchor_distance_m"] = float(distance_m)
 
-    # Split each road once at all its cut points, then add the anchor connectors.
+    # Split each line once at all its cuts, then add the connecting edges.
     junction_for_request: dict[tuple[str, int], str] = {}
     for edge_row, points in cuts.items():
         points = sorted(points, key=lambda item: item[0])
@@ -255,13 +271,30 @@ def _anchor_assets(
         for (_, asset_node, _), junction in zip(points, junctions, strict=True):
             junction_for_request[(asset_node, edge_row)] = junction
 
+    # An asset on a line takes the place of its junction, nearest asset first and substations before plants.
+    taken_by: dict[str, str] = {}
+    on_line = [request for request in anchor_requests if request[2] <= SPLIT_SNAP_TOLERANCE_M]
+    for asset_node, edge_row, _, _ in sorted(
+        on_line, key=lambda request: (request[2], graph.nodes[request[0]].get("kind") != "substation")
+    ):
+        junction = junction_for_request[(asset_node, edge_row)]
+        if junction not in taken_by:
+            _move_lines_to_asset(graph, junction, asset_node)
+            taken_by[junction] = asset_node
+
+    connected: set[tuple[str, str]] = set()
     for asset_node, edge_row, distance_m, group in anchor_requests:
         junction = junction_for_request[(asset_node, edge_row)]
+        junction = taken_by.get(junction, junction)
         asset_attrs = graph.nodes[asset_node]
         asset_kind = asset_attrs.get("kind", "substation")
         asset_id = asset_attrs.get("asset_id")
         asset_attrs["anchor_status"] = "anchored"
         asset_attrs["anchor_distance_m"] = min(float(asset_attrs["anchor_distance_m"]), distance_m)
+        # No connection to the asset itself, and one per pair of nodes.
+        if junction == asset_node or (asset_node, junction) in connected:
+            continue
+        connected.add((asset_node, junction))
         label = group if group != "all" else "road"
         edge_id = f"anchor::{asset_id}::{label}"
         graph.add_edge(
@@ -292,13 +325,13 @@ def build_inferred_distribution_graph(
     max_anchor_distance_m: float = DEFAULT_MAX_ANCHOR_DISTANCE_M,
     anchor_to_each_line_source: bool = False,
 ) -> nx.MultiGraph:
-    """Build a labelled topology-only distribution graph.
+    """Return the estimated distribution network as a networkx MultiGraph (lon/lat, EPSG:4326).
 
-    ``power_assets`` (substations and generator sites) become root nodes. Every
-    line in the supplied layers becomes an edge between junction nodes; roads
-    that run in parallel between the same two junctions are kept as separate
-    edges. Each asset within ``max_anchor_distance_m`` of a road is connected to
-    the nearest point on that road, splitting the road there.
+    Each line becomes an edge with ``source`` ``precomputed``, ``osm`` or ``provided_transmission``;
+    parallel lines between the same two nodes stay separate. ``power_assets`` (substations and
+    generators) become nodes with ``is_root=True``. An asset within ``max_anchor_distance_m`` of a
+    line is connected to the nearest point on it, and the line is split there; a line that passes
+    through or ends at an asset joins the asset's node directly.
     """
     if "asset_id" not in power_assets.columns and "bus_id" not in power_assets.columns:
         raise ValueError("power_assets must contain asset_id or bus_id")
@@ -326,6 +359,7 @@ def build_inferred_distribution_graph(
             inferred=False,
             bus_id=asset_id if asset_kind == "substation" else None,
             asset_id=asset_id,
+            name=getattr(row, "name", None),
             is_root=True,
             source=getattr(row, "source", "osm_power"),
             region=getattr(row, "region", None),
@@ -344,90 +378,8 @@ def build_inferred_distribution_graph(
     return graph
 
 
-def assign_proxy_demand_to_graph(
-    graph: nx.MultiGraph,
-    demand_points: gpd.GeoDataFrame,
-    *,
-    demand_column: str = "demand_mw",
-) -> nx.MultiGraph:
-    """Attach demand proxy values to the nearest inferred distribution node.
-
-    Kept for the interruption step, which places demand on the graph.
-    """
-    if demand_column not in demand_points.columns:
-        raise ValueError(f"demand_points must contain {demand_column}")
-    candidates = _distribution_nodes(graph)
-    if not candidates:
-        raise ValueError("Cannot assign proxy demand without distribution nodes")
-
-    updated = graph.copy()
-    candidate_points = gpd.GeoSeries(
-        [Point(float(updated.nodes[n]["x"]), float(updated.nodes[n]["y"])) for n in candidates], crs=GEOGRAPHIC_CRS
-    )
-    metric_crs = candidate_points.estimate_utm_crs()
-    tree = shapely.STRtree(candidate_points.to_crs(metric_crs).to_numpy())
-    points = demand_points.to_crs(metric_crs)
-    demands = points[demand_column].astype(float).to_numpy()
-    if (demands < 0).any():
-        raise ValueError("Proxy demand cannot be negative")
-    point_index, nearest = tree.query_nearest(points.geometry.to_numpy(), all_matches=False)
-    for position, candidate_position in zip(point_index, nearest, strict=True):
-        node = candidates[candidate_position]
-        updated.nodes[node]["demand_mw"] = float(updated.nodes[node].get("demand_mw", 0.0)) + float(demands[position])
-    return updated
-
-
-def topology_disconnection_impacts(
-    graph: nx.MultiGraph,
-    *,
-    failed_bus_ids: list[str] | tuple[str, ...] = (),
-    failed_edge_ids: list[str] | tuple[str, ...] = (),
-) -> pd.DataFrame:
-    """Return demand on graph components disconnected from every power root.
-
-    Kept for the interruption step (a connectivity-only view of lost supply).
-    """
-    scenario = graph.copy()
-    failed_bus_nodes = {f"bus::{bus_id}" for bus_id in failed_bus_ids}
-    scenario.remove_nodes_from(node for node in failed_bus_nodes if node in scenario)
-
-    failed_edges = set(failed_edge_ids)
-    scenario.remove_edges_from(
-        [
-            (u, v, key)
-            for u, v, key, attrs in scenario.edges(keys=True, data=True)
-            if attrs.get("edge_id") in failed_edges
-        ]
-    )
-
-    rows: list[dict[str, object]] = []
-    root_nodes = {
-        node for node, attrs in scenario.nodes(data=True) if attrs.get("is_root", attrs.get("kind") == "substation")
-    }
-    for component_id, nodes in enumerate(nx.connected_components(scenario), start=1):
-        node_set = set(nodes)
-        has_root = bool(node_set & root_nodes)
-        demand_mw = sum(float(scenario.nodes[node].get("demand_mw", 0.0)) for node in node_set)
-        if has_root or demand_mw == 0:
-            continue
-        rows.append(
-            {
-                "component_id": component_id,
-                "unserved_demand_mw": demand_mw,
-                "node_count": len(node_set),
-                "edge_count": scenario.subgraph(node_set).number_of_edges(),
-                "inferred": True,
-                "stage": "connectivity_only",
-            }
-        )
-    return pd.DataFrame(
-        rows,
-        columns=["component_id", "unserved_demand_mw", "node_count", "edge_count", "inferred", "stage"],
-    )
-
-
 def write_inferred_distribution_tables(graph: nx.MultiGraph, output_dir: Path) -> InferredDistributionOutputs:
-    """Write graph nodes, edges and metadata to CSV/JSON review files."""
+    """Write ``inferred_distribution_{nodes,edges}.csv`` and ``inferred_distribution_metadata.json``."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 

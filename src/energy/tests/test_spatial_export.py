@@ -106,6 +106,7 @@ def test_write_network_geoparquet_round_trips_stable_spatial_contract(tmp_path):
     assert manifest["totals"] == {
         "nodes": 2,
         "edges": 1,
+        "transformers": 0,
         "line_length_km": 12.5,
     }
     assert manifest["layers"]["nodes"]["row_count"] == 2
@@ -116,7 +117,7 @@ def test_write_network_geoparquet_round_trips_stable_spatial_contract(tmp_path):
     assert manifest["source_metadata"]["sha256"] == hashlib.sha256(source_metadata.read_bytes()).hexdigest()
 
 
-def test_inferred_export_hides_placeholder_electrical_values(tmp_path):
+def test_inferred_export_hides_default_electrical_values(tmp_path):
     buses, lines = _tables()
     buses["inferred"] = True
     buses["region"] = "rodrigues"
@@ -146,6 +147,43 @@ def test_inferred_export_hides_placeholder_electrical_values(tmp_path):
     assert edges.loc[0, "model_v_nom_kv"] == 11.0
     assert edges.loc[0, "model_s_nom_mva"] == 5.0
     assert set(edges["asset_type"]) == {"inferred_candidate"}
+
+
+def test_transformers_are_edges_between_their_buses(tmp_path):
+    buses, lines = _tables()
+    buses = gpd.GeoDataFrame(
+        pd.concat([buses, buses.iloc[[1]].assign(bus_id="A::11kv", v_nom_kv=11.0)], ignore_index=True),
+        crs="EPSG:4326",
+    )
+    transformers = pd.DataFrame(
+        {"transformer_id": ["transformer::A"], "bus0": ["A"], "bus1": ["A::11kv"], "s_nom_mva": [137.0]}
+    )
+
+    outputs = write_network_geoparquet(
+        buses,
+        lines,
+        tmp_path,
+        transformers=transformers,
+        network_id="inferred-mauritius",
+        network_source="inferred-provided",
+        methodology="test",
+        source_network_path=_network_file(tmp_path),
+        default_region="mauritius",
+        publish_voltage=False,
+        publish_capacity=False,
+    )
+
+    edges = gpd.read_parquet(outputs.edges).set_index("asset_id")
+    transformer = edges.loc["transformer::A"]
+    assert edges["component_type"].to_dict() == {"LINE_B": "Line", "transformer::A": "Transformer"}
+    assert (transformer["bus0"], transformer["bus1"], transformer["model_s_nom_mva"]) == ("A", "A::11kv", 137.0)
+    # Both buses are at A's point, so the transformer is an edge of no length there, and has no line_id or length.
+    assert list(transformer.geometry.coords) == [(57.5, -20.2), (57.5, -20.2)]
+    assert pd.isna(transformer["line_id"]) and pd.isna(transformer["length_km"])
+    assert bool(transformer["is_inferred"])
+    manifest = json.loads(outputs.manifest.read_text())
+    assert (manifest["totals"]["edges"], manifest["totals"]["transformers"]) == (2, 1)
+    assert manifest["line_length_km"] == 12.5
 
 
 @pytest.mark.parametrize(

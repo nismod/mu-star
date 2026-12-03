@@ -7,7 +7,7 @@ import pytest
 from shapely import wkt
 from shapely.geometry import LineString, Point
 
-from energy.build import build_network
+from energy.build import _insert_transformer_junctions, build_network
 
 
 def _write_base_inputs(input_dir, extra_generator_rows=()):
@@ -44,9 +44,6 @@ def _write_base_inputs(input_dir, extra_generator_rows=()):
         ]
     )
     generators.to_csv(input_dir / "generators.csv", index=False)
-    pd.DataFrame({"bus_id": ["A", "B"], "service_weight": [0.0, 1.0]}).to_csv(
-        input_dir / "service_weights.csv", index=False
-    )
 
 
 def _roads(tmp_path, coords, region):
@@ -82,7 +79,7 @@ def test_build_base_network_exports_network_files(tmp_path):
     output_dir = tmp_path / "processed" / "energy" / "networks"
     _write_base_inputs(input_dir)
 
-    export_root = tmp_path / "out" / "energy"
+    export_root = tmp_path / "results" / "energy"
     outputs = build_network(
         "base",
         input_dir=input_dir,
@@ -140,6 +137,34 @@ def test_build_base_network_exports_network_files(tmp_path):
     assert spatial_manifest["source_metadata"]["path"] == outputs.metadata.name
     assert spatial_manifest["totals"]["nodes"] == len(network.buses)
     assert spatial_manifest["totals"]["edges"] == len(network.lines)
+
+
+def test_networks_keep_the_names_of_the_provided_substations_and_plants(tmp_path):
+    input_dir = tmp_path / "processed" / "energy" / "provided"
+    _write_base_inputs(input_dir)
+    substations = gpd.read_parquet(input_dir / "snapped_substations.parquet")
+    substations.assign(name=["Ebène", "B"]).to_parquet(input_dir / "snapped_substations.parquet")
+    pd.read_csv(input_dir / "generators.csv").assign(name="Plant A").to_csv(input_dir / "generators.csv", index=False)
+    roads, roads_path = _roads(tmp_path, [(57.5, -20.2), (57.6, -20.2)], "mauritius")
+
+    base = build_network("base", input_dir=input_dir, output_dir=tmp_path / "networks")
+    inferred = build_network(
+        "inferred-provided",
+        region="mauritius",
+        input_dir=input_dir,
+        output_dir=tmp_path / "networks",
+        roads_path=roads_path,
+        nightlight_targets=roads,
+        max_anchor_distance_m=20_000,
+        base_route_gap_tolerance_m=120,
+    )
+
+    assert pypsa.Network(base.network).buses["name"].to_dict() == {"A": "Ebène", "B": "B"}
+    network = pypsa.Network(inferred.network)
+    assert network.buses.loc[["bus::A", "bus::B", "asset::plant"], "name"].tolist() == ["Ebène", "B", "Plant A"]
+    assert network.generators.at["plant", "name"] == "Plant A"
+    nodes = gpd.read_parquet(inferred.spatial_nodes).set_index("asset_id")
+    assert nodes.at["bus::A", "name"] == "Ebène"
 
 
 def test_build_base_network_requires_prepared_inputs(tmp_path):
@@ -219,7 +244,7 @@ def test_build_inferred_network_for_region_uses_cached_osm_files(tmp_path):
         power_path=power_path,
         nightlight_targets=targets_path,
         max_anchor_distance_m=100,
-        export_root=tmp_path / "out" / "energy",
+        export_root=tmp_path / "results" / "energy",
     )
 
     metadata = json.loads(outputs.metadata.read_text())
@@ -244,7 +269,7 @@ def test_build_inferred_network_for_region_uses_cached_osm_files(tmp_path):
     assert metadata["generator_roots"] == 0
     assert metadata["anchored_power_assets"] == 1
     assert metadata["has_demand"] is False
-    # Provenance names the targets file actually read, its checksum and its own metadata.
+    # The metadata records the targets file, its SHA-256 and its metadata.json.
     assert metadata["nightlight_targets"] == str(targets_path)
     assert len(metadata["nightlight_targets_sha256"]) == 64
     assert metadata["nightlight_targets_metadata"]["nightlight_threshold"] == 0.2
@@ -271,11 +296,11 @@ def test_build_inferred_network_for_region_uses_cached_osm_files(tmp_path):
     inferred_validation = json.loads(outputs.validation.read_text())
     assert inferred_validation["status"] == "valid_with_warnings"
     assert any("cannot supply demand" in warning for warning in inferred_validation["warnings"])
-    assert any("Model line length differs" in warning for warning in inferred_validation["warnings"])
+    assert any(warning.startswith("Line length is") for warning in inferred_validation["warnings"])
     length_check = inferred_validation["checks"]["line_length_against_published_ceb_total"]
     assert length_check["status"] == "warning"
     assert length_check["reference_total_km"] == 10_492.2
-    assert length_check["reference_scope"].startswith("CEB total transmission")
+    assert length_check["reference_scope"] == "CEB's circuit length at all voltages"
 
 
 def test_build_inferred_places_a_provisional_root_when_a_region_has_no_power_assets(tmp_path):
@@ -404,14 +429,80 @@ def test_build_inferred_provided_uses_only_provided_power_assets(tmp_path):
     assert set(network.generators.index) == {"plant"}
     assert network.generators.loc["plant", "bus"] == "bus::A"
     assert {"bus::A", "bus::B", "asset::plant"} <= set(network.buses.index)
-    # The provided transmission backbone keeps its own voltage and meets the
-    # distribution roads through transformers at the junction buses.
+    # The CEB 66 kV lines keep 66 kV and meet the 11 kV roads through transformers.
     assert metadata["inferred_transmission_voltage_kv"] == 66
     assert metadata["transformers"] >= 1
     assert len(network.transformers) == metadata["transformers"]
     bus_voltages = set(network.buses["v_nom"].round().astype(int))
     assert 66 in bus_voltages
     assert 11 in bus_voltages
+    # Substation A is at the end of the CEB line, so the line ends at A's own transformer, rated as the
+    # connections to substations, with no connection of zero length to a separate point on the line.
+    transformer = network.transformers.loc["transformer::bus::A::11-66kv"]
+    assert (transformer["bus0"], transformer["bus1"]) == ("bus::A::66kv", "bus::A")
+    assert transformer["s_nom"] == metadata["inferred_anchor_capacity_mva"]
+    assert network.buses.loc["bus::A::66kv", "kind"] == "transformer"
+    assert not network.buses.loc["bus::A::66kv", "is_root"]
+    assert not network.lines.index.str.startswith("anchor::A::").any()
+    # The CEB lines come from CEB's map; the roads are estimated.
+    ceb = network.lines["source"].eq("provided_transmission")
+    assert ceb.any()
+    assert not network.lines.loc[ceb, "inferred"].any()
+    assert network.lines.loc[network.lines["source"].eq("osm"), "inferred"].all()
+    # The build estimates the transformers. The edge layer gives them, and the node layer every bus's voltage.
+    assert network.transformers["inferred"].all()
+    assert set(network.transformers["region"]) == {"mauritius"}
+    edges = gpd.read_parquet(outputs.spatial_edges)
+    assert set(edges.loc[edges["component_type"].eq("Transformer"), "asset_id"]) == set(network.transformers.index)
+    nodes = gpd.read_parquet(outputs.spatial_nodes).set_index("bus_id")
+    assert nodes["model_v_nom_kv"].to_dict() == network.buses["v_nom"].to_dict()
+
+
+def test_build_inferred_provided_connects_an_island_plant_at_its_own_node(tmp_path):
+    input_dir = tmp_path / "processed" / "energy" / "provided"
+    island_plant = {
+        "generator_id": "island-plant",
+        "bus_id": None,
+        "region": "rodrigues",
+        "carrier": "thermal",
+        "output_capacity_mw": 6.0,
+        "capacity_basis": "electrical_output",
+        "marginal_cost": 0.0,
+        "lon": 63.42,
+        "lat": -19.68,
+    }
+    _write_base_inputs(input_dir, extra_generator_rows=[island_plant])
+    generators = pd.read_csv(input_dir / "generators.csv")
+    generators["region"] = generators["region"].fillna("mauritius")
+    generators.to_csv(input_dir / "generators.csv", index=False)
+    mauritius_roads, _ = _roads(tmp_path, [(57.5, -20.2), (57.6, -20.2)], "mauritius")
+    rodrigues_roads, _ = _roads(tmp_path, [(63.41, -19.68), (63.43, -19.68)], "rodrigues")
+    roads = gpd.GeoDataFrame(pd.concat([mauritius_roads, rodrigues_roads], ignore_index=True), crs="EPSG:4326")
+    roads_path = tmp_path / "cache" / "mauritius-rodrigues" / "roads.parquet"
+    roads_path.parent.mkdir(parents=True)
+    roads.to_parquet(roads_path)
+
+    outputs = build_network(
+        "inferred-provided",
+        region="mauritius-rodrigues",
+        input_dir=input_dir,
+        output_dir=tmp_path / "networks",
+        roads_path=roads_path,
+        nightlight_targets=roads,
+        max_anchor_distance_m=20_000,
+    )
+
+    metadata = json.loads(outputs.metadata.read_text())
+    network = pypsa.Network(outputs.network)
+    # The Rodrigues plant is a power asset, so no placeholder substation is added;
+    # the plant connects to the island's roads from its own node.
+    assert metadata["provisional_roots"] == 0
+    assert network.generators.loc["island-plant", "bus"] == "asset::island-plant"
+    assert network.generators.loc["plant", "bus"] == "bus::A"
+    assert "bus::RODRIGUES_PROVISIONAL_ROOT" not in network.buses.index
+    assert (
+        network.lines["bus0"].eq("asset::island-plant").any() or network.lines["bus1"].eq("asset::island-plant").any()
+    )
 
 
 def test_build_inferred_provided_keeps_a_generator_without_bus_for_review(tmp_path):
@@ -437,12 +528,37 @@ def test_build_inferred_provided_keeps_a_generator_without_bus_for_review(tmp_pa
         roads_path=roads_path,
         nightlight_targets=roads,
         max_anchor_distance_m=20_000,
-        export_root=tmp_path / "out",
+        export_root=tmp_path / "results",
     )
 
     network = pypsa.Network(outputs.network)
     validation = json.loads(outputs.validation.read_text())
     assert set(network.generators.index) == {"plant"}
-    assert any("retained for review" in warning for warning in validation["warnings"])
+    assert any("left out of the network because they have no bus_id" in warning for warning in validation["warnings"])
     exported = pd.read_csv(outputs.generators)
     assert exported.loc[exported["generator_id"].eq("orphan"), "bus_id"].isna().all()
+
+
+def test_transformers_where_a_plant_connects_to_a_ceb_line_are_rated_as_the_connection():
+    # A CEB line ends at road node N, which a plant's connection also reaches, and at road node M.
+    buses = gpd.GeoDataFrame(
+        {"bus_id": ["N", "M", "plant"], "kind": ["distribution_node", "distribution_node", "generator"]},
+        geometry=[Point(57.5, -20.2), Point(57.6, -20.2), Point(57.5, -20.21)],
+        crs="EPSG:4326",
+    )
+    lines = gpd.GeoDataFrame(
+        {
+            "line_id": ["ceb", "connection", "road"],
+            "bus0": ["N", "plant", "M"],
+            "bus1": ["M", "N", "N"],
+            "v_nom_kv": [66.0, 11.0, 11.0],
+            "source": ["provided_transmission", "generator_anchor", "osm"],
+        },
+        geometry=[LineString([(57.5, -20.2), (57.6, -20.2)])] * 3,
+        crs="EPSG:4326",
+    )
+
+    _, _, transformers = _insert_transformer_junctions(buses, lines, capacity_mva=5.0, asset_capacity_mva=137.0)
+
+    rating = transformers.set_index("bus1")["s_nom_mva"]
+    assert rating.to_dict() == {"N": 137.0, "M": 5.0}
