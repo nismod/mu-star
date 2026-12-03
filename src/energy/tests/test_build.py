@@ -7,7 +7,7 @@ import pytest
 from shapely import wkt
 from shapely.geometry import LineString, Point
 
-from energy.build import build_network
+from energy.build import _insert_transformer_junctions, build_network
 
 
 def _write_base_inputs(input_dir, extra_generator_rows=()):
@@ -530,3 +530,28 @@ def test_build_inferred_provided_keeps_a_generator_without_bus_for_review(tmp_pa
     assert any("left out of the network because they have no bus_id" in warning for warning in validation["warnings"])
     exported = pd.read_csv(outputs.generators)
     assert exported.loc[exported["generator_id"].eq("orphan"), "bus_id"].isna().all()
+
+
+def test_transformers_where_a_plant_connects_to_a_ceb_line_are_rated_as_the_connection():
+    # A CEB line ends at road node N, which a plant's connection also reaches, and at road node M.
+    buses = gpd.GeoDataFrame(
+        {"bus_id": ["N", "M", "plant"], "kind": ["distribution_node", "distribution_node", "generator"]},
+        geometry=[Point(57.5, -20.2), Point(57.6, -20.2), Point(57.5, -20.21)],
+        crs="EPSG:4326",
+    )
+    lines = gpd.GeoDataFrame(
+        {
+            "line_id": ["ceb", "connection", "road"],
+            "bus0": ["N", "plant", "M"],
+            "bus1": ["M", "N", "N"],
+            "v_nom_kv": [66.0, 11.0, 11.0],
+            "source": ["provided_transmission", "generator_anchor", "osm"],
+        },
+        geometry=[LineString([(57.5, -20.2), (57.6, -20.2)])] * 3,
+        crs="EPSG:4326",
+    )
+
+    _, _, transformers = _insert_transformer_junctions(buses, lines, capacity_mva=5.0, asset_capacity_mva=137.0)
+
+    rating = transformers.set_index("bus1")["s_nom_mva"]
+    assert rating.to_dict() == {"N": 137.0, "M": 5.0}

@@ -873,10 +873,14 @@ def _insert_transformer_junctions(
     """Split each bus with lines of more than one voltage into one bus per voltage, as PyPSA needs.
 
     The lowest voltage keeps the id, others become ``<bus>::<kV>kv``; adjacent levels are joined
-    by a transformer of ``asset_capacity_mva`` at a substation or plant and ``capacity_mva``
-    elsewhere. Returns buses, lines and transformers.
+    by a transformer of ``asset_capacity_mva`` at a substation or plant, or where the connection
+    from one (a line whose ``source`` ends in ``_anchor``) meets the higher voltage, and
+    ``capacity_mva`` elsewhere. Returns buses, lines and transformers.
     """
     asset_capacity_mva = capacity_mva if asset_capacity_mva is None else asset_capacity_mva
+    source = lines["source"].astype(str) if "source" in lines else pd.Series("", index=lines.index)
+    connections = lines[source.str.endswith("_anchor")]
+    connected = set(connections["bus0"].astype(str)) | set(connections["bus1"].astype(str))
     transformer_columns = ["transformer_id", "bus0", "bus1", "v_nom0_kv", "v_nom1_kv", "s_nom_mva", "geometry"]
     incident: dict[str, set[float]] = {}
     for bus0, bus1, voltage in zip(lines["bus0"], lines["bus1"], lines["v_nom_kv"]):
@@ -898,7 +902,7 @@ def _insert_transformer_junctions(
     for bus, levels in mixed.items():
         base_row = bus_lookup.loc[bus]
         geometry = base_row["geometry"]
-        at_asset = str(base_row.get("kind")) in {"substation", "generator"}
+        at_asset = str(base_row.get("kind")) in {"substation", "generator"} or bus in connected
         for voltage in levels[1:]:
             row = {column: base_row.get(column) for column in bus_lookup.columns}
             row["bus_id"] = split_id(bus, voltage, levels)
@@ -1158,7 +1162,7 @@ def _build_inferred_network(
         electrical_values_note += (
             f" CEB lines {inferred_transmission_voltage_kv:g} kV and {inferred_transmission_capacity_mva:g} MVA,"
             f" joined to the roads by transformers of {inferred_anchor_capacity_mva:g} MVA at substations and"
-            f" {inferred_capacity_mva:g} MVA where a plant's connection meets a CEB line."
+            " plants."
         )
     _write_metadata(
         metadata_path,

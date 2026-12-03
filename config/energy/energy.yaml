@@ -53,9 +53,9 @@ energy:
     transmission_voltage_kv: 66
     transmission_capacity_mva: 50
     # Line from each substation or plant to the road, and transformer between
-    # the CEB lines and the roads at each substation: 137 MVA, the average of
-    # 2,595 MVA of transformers over 19 major substations (annual report
-    # 2023-24, p. 60).
+    # the CEB lines and the roads at each substation and plant: 137 MVA, the
+    # average of 2,595 MVA of transformers over 19 major substations (annual
+    # report 2023-24, p. 60).
     anchor_capacity_mva: 137
     # Checks in validation.json: CEB's total of 10,492.2 km of transmission and
     # distribution lines, and the differences allowed before a warning.
