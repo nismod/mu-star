@@ -37,6 +37,7 @@ dependencies = [
     # pyarrow 26 requires numpy>=2 (import fails); 19-25 work with numpy 1.26
     "pyarrow<26",
     "pypsa>=0.30,<0.31",
+    "pywr",
     "pyyaml",
     "rasterio",
     "rioxarray",
@@ -125,7 +126,7 @@ source = "vcs"
 include = ["/src"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mu_star", "src/transport", "src/energy", "src/damages"]
+packages = ["src/damages", "src/energy", "src/mu_star", "src/transport", "src/water"]
 
 [tool.hatch.metadata]
 # Allow the git dependency on nismod-snail

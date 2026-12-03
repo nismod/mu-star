@@ -14,6 +14,7 @@ dependencies:
       - nismod-snail @ git+https://github.com/nismod/snail@v0.6.0
       - osmium
   - geopandas
+  - glpk
   - hatchling
   - highspy
   - jupyter
@@ -36,6 +37,7 @@ dependencies:
   - rioxarray
   - pypsa>=0.30,<0.31
   - pytest
+  - pywr
   - scipy
   - shapely
   - bioconda::snakemake
