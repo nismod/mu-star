@@ -1,7 +1,7 @@
-# Settings for the energy rules in workflow/0-preprocess/energy.smk.
-# Paths are relative to the data folder: `data/` unless `data_root` is set in
-# config/config.yaml. Source data is read from incoming/Infrastructure/Energy/,
-# laid out as on the project's shared drive.
+# Settings for the energy rules in workflow/0-preprocess/energy.smk and
+# workflow/2-losses/energy.smk. Paths below are relative to the data folder, the
+# first part of each path asked for (`data` in the docs). Source data is read
+# from incoming/Infrastructure/Energy/, laid out as on the project's shared drive.
 
 energy:
   # Folder under data/processed/energy/ that the rules read and write: the name
