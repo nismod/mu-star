@@ -7,6 +7,11 @@ data covers the transmission network but not the distribution network, as the
 data of the Central Electricity Board (CEB) of Mauritius does, the workflow
 estimates the distribution network from roads and night-time lights.
 
+The energy rules take their settings from `config/energy/energy.yaml`, separate
+from mu-star's main `config/config.yaml`. Two settings choose what a run uses:
+`model_data`, the model-data pack, and `region`, an OpenStreetMap place. The
+other settings hold each step's defaults and are described with the step.
+
 ## Data
 
 The workflow reads its inputs from `data/incoming/Infrastructure/Energy/` and
