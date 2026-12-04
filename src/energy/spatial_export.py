@@ -171,9 +171,9 @@ def _prepare_nodes(
     inferred = _column(
         buses,
         "inferred",
-        default=network_source != "base",
+        default=network_source != "provided",
         dtype="boolean",
-    ).fillna(network_source != "base")
+    ).fillna(network_source != "provided")
 
     nodes = gpd.GeoDataFrame(
         {
@@ -252,9 +252,9 @@ def _prepare_edges(
     inferred = _column(
         lines,
         "inferred",
-        default=network_source != "base",
+        default=network_source != "provided",
         dtype="boolean",
-    ).fillna(network_source != "base")
+    ).fillna(network_source != "provided")
     asset_type = pd.Series(
         ["inferred_candidate" if value else "transmission" for value in inferred],
         index=lines.index,
@@ -327,7 +327,7 @@ def _prepare_transformer_edges(
     )
     if default_region is not None:
         region = region.fillna(default_region)
-    inferred = _column(transformers, "inferred", default=network_source != "base", dtype="boolean")
+    inferred = _column(transformers, "inferred", default=network_source != "provided", dtype="boolean")
     no_value = {
         dtype: pd.Series(pd.NA, index=transformers.index, dtype=dtype) for dtype in ("string", "Float64", "boolean")
     }
@@ -348,7 +348,7 @@ def _prepare_transformer_edges(
             "model_v_nom_kv": no_value["Float64"],
             "model_s_nom_mva": capacity,
             "length_km": no_value["Float64"],
-            "is_inferred": inferred.fillna(network_source != "base"),
+            "is_inferred": inferred.fillna(network_source != "provided"),
             "in_service": _column(transformers, "in_service", dtype="boolean"),
             "stage": _column(transformers, "stage", dtype="string"),
             "source_route_id": no_value["string"],
@@ -507,7 +507,7 @@ def write_network_geoparquet(
             "network_source": network_source,
             "methodology": methodology,
             "stage": stage,
-            "inferred": network_source != "base",
+            "inferred": network_source != "provided",
             "source_network": {
                 "path": source_network_path.name,
                 "sha256": _file_sha256(source_network_path),

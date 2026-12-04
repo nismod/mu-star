@@ -60,8 +60,8 @@ def test_model_table_export_adds_capacity_basis_and_validates_length(tmp_path):
         buses,
         lines,
         generators,
-        tmp_path / "base",
-        source="base",
+        tmp_path / "provided",
+        source="provided",
         reference_line_length_km=478.9,
         reference_generation_capacity_mw=50.0,
     )
@@ -86,7 +86,7 @@ def test_validation_reports_unknown_bus_without_hiding_other_totals():
         buses,
         lines,
         generators,
-        source="base",
+        source="provided",
         reference_line_length_km=478.9,
     )
 
@@ -95,7 +95,7 @@ def test_validation_reports_unknown_bus_without_hiding_other_totals():
     assert report["totals"]["line_length_km"] == 478.9
 
 
-def test_base_validation_retains_incomplete_generator_records_as_warnings():
+def test_provided_validation_retains_incomplete_generator_records_as_warnings():
     buses, lines, generators = _model_tables()
     generators.loc[0, "output_capacity_mw"] = None
 
@@ -103,7 +103,7 @@ def test_base_validation_retains_incomplete_generator_records_as_warnings():
         buses,
         lines,
         generators,
-        source="base",
+        source="provided",
         reference_line_length_km=478.9,
         allow_incomplete_generators=True,
     )
@@ -120,7 +120,7 @@ def test_validation_compares_modelled_and_reported_generation_capacity():
         buses,
         lines,
         generators,
-        source="base",
+        source="provided",
         reference_generation_capacity_mw=100.0,
         generation_capacity_tolerance_fraction=0.10,
     )
