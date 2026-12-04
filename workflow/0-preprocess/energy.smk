@@ -3,13 +3,14 @@
 prepare_energy_assets cleans the provided data (CEB's, on Mauritius) into standard tables in provided/. From these tables and
 the public data:
 
-- build_provided_energy_network builds provided-mauritius, the provided network as given: the CEB substations,
-  66 kV lines and power plants.
-- build_inferred_energy_network builds inferred-provided-<region>, the same tables plus a distribution network
-  estimated along the OpenStreetMap roads near lit areas, and inferred-osm-<region>, the same estimate with the
-  OpenStreetMap substations and power plants instead.
+- build_provided_energy_network builds provided-mauritius from the provided substations, lines and power plants (for
+  Mauritius, CEB's substations, 66 kV lines and power plants).
+- build_inferred_energy_network with variant=provided builds inferred-provided-<region>: the provided substations,
+  lines and power plants plus a distribution network estimated along the OpenStreetMap roads near lit areas.
+- build_inferred_energy_network with variant=osm builds inferred-osm-<region> from public data: the OpenStreetMap
+  substations and power plants, with a distribution network estimated as for inferred-provided-<region>.
 
-The two networks with the provided data are built side by side from the same tables; neither needs the other.
+The two networks with the provided data are built side by side from the tables in provided/; neither needs the other.
 
 Each network is written to {data}/processed/energy/<model_data>/networks/<name>/
 by workflow/0-preprocess/energy_build_network.py, which calls
@@ -223,8 +224,8 @@ rule prepare_energy_assets:
 
 rule build_provided_energy_network:
     """
-    Build provided-mauritius, the provided network as given: the CEB substations, 66 kV lines
-    and power plants.
+    Build provided-mauritius from the CEB substations, 66 kV lines and power plants in
+    provided/.
 
     Test with:
     snakemake -c1 data/processed/energy/<model_data>/networks/provided-mauritius/provided-mauritius.nc

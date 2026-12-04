@@ -73,27 +73,38 @@ For Mauritius, the rule reads CEB's files (`Substation/Substation.shp`,
 
 ### Lit areas
 
-`build_energy_nightlight_composite` takes the median of the twelve monthly
-night-light images (`nightlight/<region>/viirs-composite.tif`), and
-`build_energy_nightlight_targets` filters it as in
-[GridFinder](https://github.com/carderne/gridfinder) into *targets*: lit places
-that the network must reach (`targets.geoparquet`).
+`build_energy_nightlight_composite` combines the twelve monthly night-light
+images into one, the median of each pixel, saved as
+`nightlight/<region>/viirs-composite.tif`. `build_energy_nightlight_targets`
+filters it as in [GridFinder](https://github.com/carderne/gridfinder) into
+*targets*, the lit places that the network must reach, saved as
+`nightlight/<region>/targets.geoparquet`. The demand step uses the composite
+too. The setting `nightlights` in `config/energy/energy.yaml` replaces it with a
+radiance image of your own, so that the monthly images are neither downloaded
+nor combined.
 
 ### Networks
 
-Three networks are built, each named by its sources:
+Three networks are built, each named by its sources and saved in
+`networks/<network>/`:
 
-- `provided-mauritius`, by `build_provided_energy_network`: the provided
-  network as given, from the tables in `provided/` alone.
-- `inferred-provided-<region>`, by `build_inferred_energy_network`: the same
-  tables plus an estimated distribution network. One line runs along each
-  drivable OpenStreetMap road within 1 km of a target or a power asset,
-  representing the medium- and low-voltage lines together; a line joins each
-  substation and plant to the nearest road, and a transformer joins lines of
-  two voltages where they meet.
-- `inferred-osm-<region>`, by `build_inferred_energy_network`: the same
-  estimate from public data alone, with OpenStreetMap's substations and plants
-  in place of the provided ones.
+- `build_provided_energy_network` builds `provided-mauritius` from the
+  substations, transmission lines and power plants in `provided/`.
+- `build_inferred_energy_network` with `variant=provided` builds
+  `inferred-provided-<region>`: the provided substations, lines and plants plus
+  an estimated distribution network. One line runs along each drivable
+  OpenStreetMap road within 1 km of a target or a power asset, representing the
+  medium- and low-voltage lines together; a line joins each substation and
+  plant to the nearest road, and a transformer joins lines of two voltages
+  where they meet.
+- `build_inferred_energy_network` with `variant=osm` builds
+  `inferred-osm-<region>` from public data: OpenStreetMap's substations and
+  plants, with a distribution network estimated as for
+  `inferred-provided-<region>`.
+
+The variant is the wildcard in the network's name,
+`inferred-{variant}-<region>`, so the path asked for sets it; `<region>` is the
+`region` setting, which the path must match.
 
 Neither network with the provided data needs the other: both are built from
 the tables in `provided/`. A network keeps only the substations, plants and
@@ -102,7 +113,7 @@ defaults, set in `config/energy/energy.yaml`: 11 kV and 5 MVA for each road
 line, 66 kV for the provided transmission lines, and 137 MVA for the
 connections to substations and plants and for the transformers there.
 
-Each network has a folder, `networks/<network>/`, with:
+Each network's folder holds:
 
 - `<network>.nc`: the [PyPSA](https://pypsa.org/) network, with its metadata
   (inputs, settings, checksums) in `<network>_metadata.json`;
@@ -127,7 +138,8 @@ Each network has a folder, `networks/<network>/`, with:
 ### Demand shares
 
 `build_energy_demand` splits the demand of the region, island by island,
-between the nodes of one network. Each supply point serves its service area:
+between the nodes of one network, and saves the shares in `demand/<network>/`.
+Each supply point serves its service area:
 the nodes nearer to it along the lines and transformers of the distribution
 network than to any other supply point, and the land nearer to those nodes than
 to any other node. The supply points are the substations that transformers join
@@ -142,7 +154,7 @@ grids are too coarse for small islands. The same weights split each area's
 demand between its nodes. Each island's peak and average demand come from the
 provided data (for Mauritius, CEB's annual report).
 
-The rule writes `demand/<network>/`:
+The folder holds:
 
 - `service_areas.geoparquet`: the service area of each supply point, named by
   the supply point's bus (`bus_id`) and with its name;
@@ -156,7 +168,8 @@ The rule writes `demand/<network>/`:
 
 `build_energy_criticality` fails each component of the network individually in
 turn (N-1): each substation, line, transformer and power plant. It measures the
-unmet demand after each failure and assumes no hazard: whether a hazard damages
+unmet demand after each failure, saved in `criticality/<network>/` in the
+results folder (see "Results"), and assumes no hazard: whether a hazard damages
 a component depends on the hazard's intensity there and on the component's
 vulnerability curve, and this analysis gives the consequence for supply if it
 does. It runs the same way on any network: where the network gives a value the
@@ -220,9 +233,8 @@ network cut off from the rest keeps supply only from a thermal or hydro plant,
 because solar and wind farms disconnect when they lose the grid.
 
 A line keeps the rating and reactance the network gives it where the network
-marks them as given (`s_nom_inferred` and `x_inferred` false), as a network with
-its own ratings would. Otherwise it takes the defaults of the standard PyPSA
-line type of its design voltage: its number of circuits times the rating of one
+marks them as given (`s_nom_inferred` and `x_inferred` false). Otherwise it
+takes the defaults of the standard PyPSA line type of its design voltage: its number of circuits times the rating of one
 circuit at the voltage it runs at, and the type's reactance per km times its
 length, divided by its circuits. The circuits come from the optional line
 circuits table (`line_circuits`; for Mauritius, read from CEB's map); without
@@ -353,9 +365,9 @@ examples:
 
 ```shell
 MODEL_DATA=$(sed -n 's/^ *model_data: *//p' config/energy/energy.yaml)
-# the network from public data alone; downloads the public data it needs if missing
+# the network from public data; downloads the public data it needs if missing
 snakemake -c1 "data/processed/energy/$MODEL_DATA/networks/inferred-osm-mauritius-rodrigues/inferred-osm-mauritius-rodrigues.nc"
-# the provided network as given
+# the provided network
 snakemake -c1 "data/processed/energy/$MODEL_DATA/networks/provided-mauritius/provided-mauritius.nc"
 # the provided network with the estimated distribution network, then its demand shares
 snakemake -c1 "data/processed/energy/$MODEL_DATA/networks/inferred-provided-mauritius-rodrigues/inferred-provided-mauritius-rodrigues.nc"
