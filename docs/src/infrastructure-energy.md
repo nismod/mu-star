@@ -104,8 +104,9 @@ Three networks are built, each named by its sources and saved in
   where they meet.
 - `build_inferred_energy_network` with `variant=osm` builds
   `inferred-osm-<region>` from public data: OpenStreetMap's substations and
-  plants, with a distribution network estimated as for
-  `inferred-provided-<region>`.
+  plants, joined by a distribution network estimated as for
+  `inferred-provided-<region>`. It has no transmission lines, as the workflow
+  does not use OpenStreetMap's power lines.
 
 The variant is the wildcard in the network's name,
 `inferred-{variant}-<region>`, so the path asked for sets it; `<region>` is the
