@@ -20,7 +20,11 @@ WATER_PREPROCESSED = [
     "water/hydrology/hdb-gauges.geoparquet",
     "water/hydrology/hdb-monthly-flows.parquet",
     "water/hydrology/grdc-monthly-flows.parquet",
+    "water/hydrology/grdc-stations.geoparquet",
+    "water/hydrology/ghcn-monthly-climate.parquet",
+    "water/hydrology/ghcn-stations.geoparquet",
     "water/hydrology/swio-runoff-monthly.nc",
+    "water/hydrology/swio-climate-monthly.nc",
     "water/supply/supply-zone-production-monthly.parquet",
     "water/supply/reservoir-levels-monthly.parquet",
 ]
@@ -120,6 +124,57 @@ rule preprocess_grdc_flows:
         "{data}/processed/water/hydrology/grdc-monthly-flows.parquet",
     shell:
         "python -m water.preprocess grdc-flows {input:q} {output:q}"
+
+
+rule preprocess_grdc_stations:
+    """
+    GRDC station locations and reported catchment areas, from the daily file headers.
+
+    Test with:
+    snakemake -c1 data/processed/water/hydrology/grdc-stations.geoparquet
+    """
+    input:
+        lambda wc: sorted(glob.glob(f"{wc.data}/incoming/Natural/Hydrology/GRDC/*_Q_Day.csv")),
+    output:
+        "{data}/processed/water/hydrology/grdc-stations.geoparquet",
+    shell:
+        "python -m water.preprocess grdc-stations {input:q} {output:q}"
+
+
+rule preprocess_ghcn:
+    """
+    NOAA GHCN daily station rainfall and temperature, summarised by month, and
+    the station locations.
+
+    Test with:
+    snakemake -c1 data/processed/water/hydrology/ghcn-monthly-climate.parquet
+    """
+    input:
+        data="{data}/incoming/Hazards/Drought Indices/NOAA_GHCN/noaa_ghcn_data.csv",
+        stations="{data}/incoming/Hazards/Drought Indices/NOAA_GHCN/noaa_stations_wgs84.geojson",
+    output:
+        monthly="{data}/processed/water/hydrology/ghcn-monthly-climate.parquet",
+        stations="{data}/processed/water/hydrology/ghcn-stations.geoparquet",
+    shell:
+        """
+        python -m water.preprocess ghcn {input.data:q} {input.stations:q} \
+            {output.monthly:q} {output.stations:q}
+        """
+
+
+rule preprocess_swio_climate:
+    """
+    Monthly SWIO (Tang et al. 2023) rainfall and 2 m air temperature grids.
+
+    Test with:
+    snakemake -c1 data/processed/water/hydrology/swio-climate-monthly.nc
+    """
+    input:
+        "{data}/incoming/Hazards/tang-2023-swio-downscaling/swio.zarr.tar",
+    output:
+        "{data}/processed/water/hydrology/swio-climate-monthly.nc",
+    shell:
+        "python -m water.preprocess swio-climate {input:q} {output:q}"
 
 
 rule preprocess_swio_runoff:

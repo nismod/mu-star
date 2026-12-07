@@ -90,3 +90,27 @@ def test_hdb_flows_drop_repeated_months_and_refuse_conflicts(tmp_path):
 
 def test_clean_text_repairs_mis_decoded_utf8():
     assert _clean_text("RiviÃ¨re  La\nChaux") == "Rivière La Chaux"
+
+
+def test_grdc_stations_read_from_file_headers(tmp_path):
+    import geopandas as gpd
+
+    from water.preprocess import grdc_stations
+
+    source = tmp_path / "1689200_Q_Day.csv"
+    source.write_bytes(
+        b"# GRDC-No.:              1689200\n"
+        b"# River:                 RIVER CASCADE\n"
+        b"# Station:               REDUIT NEAR TRUNK ROAD\n"
+        b"# Latitude (DD):       -20.238752\n"
+        b"# Longitude (DD):      57.490949\n"
+        b"# Catchment area (km\xb2):      20.65\n"
+        b"# Altitude (m ASL):        295.0\n"
+        b"YYYY-MM-DD;hh:mm; Value\n"
+    )
+    grdc_stations([source], tmp_path / "stations.geoparquet")
+    station = gpd.read_parquet(tmp_path / "stations.geoparquet").iloc[0]
+    assert station.station_id == "1689200"
+    assert station.river == "River Cascade"
+    assert station.reported_catchment_area_km2 == 20.65
+    assert station.geometry.x == pytest.approx(551278, abs=1)

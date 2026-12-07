@@ -21,7 +21,7 @@ import openpyxl
 import pandas as pd
 import rasterio.shutil
 
-from water.swio import monthly_runoff_depth
+from water.swio import monthly_climate, monthly_runoff_depth
 
 NATIONAL_CRS = "EPSG:32740"
 MONTHS = {month: i for i, month in enumerate(calendar.month_abbr) if i}
@@ -124,6 +124,69 @@ def grdc_flows(sources, output):
             )
         )
     pd.concat(tables).to_parquet(output, index=False)
+
+
+def grdc_stations(sources, output):
+    """GRDC station locations and reported catchment areas, from the daily file headers."""
+    fields = {
+        "GRDC-No.": "station_id",
+        "River": "river",
+        "Station": "station_name",
+        "Latitude (DD)": "latitude",
+        "Longitude (DD)": "longitude",
+        "Catchment area": "reported_catchment_area_km2",
+        "Altitude (m ASL)": "altitude_m",
+    }
+    records = []
+    for source in sources:
+        record = {}
+        with open(source, encoding="latin1") as lines:
+            for line in lines:
+                if not line.startswith("#"):
+                    break
+                key, _, value = line[1:].partition(":")
+                key = re.sub(r"\s*\(km.*\)$", "", key.strip())
+                if key in fields:
+                    record[fields[key]] = value.strip()
+        records.append(record)
+    frame = pd.DataFrame(records)
+    for column in ["latitude", "longitude", "reported_catchment_area_km2", "altitude_m"]:
+        frame[column] = pd.to_numeric(frame[column])
+    frame[["river", "station_name"]] = frame[["river", "station_name"]].apply(lambda c: c.str.title())
+    points = gpd.points_from_xy(frame.pop("longitude"), frame.pop("latitude"), crs="EPSG:4326")
+    gpd.GeoDataFrame(frame, geometry=points).to_crs(NATIONAL_CRS).to_parquet(output)
+
+
+def ghcn(source_data, source_stations, output_monthly, output_stations):
+    """NOAA GHCN daily station records summarised by month, and the station locations.
+
+    Monthly precipitation is kept only for months with every day observed.
+    Monthly mean daily maximum and minimum temperatures need at least 20 days.
+    """
+    daily = pd.read_csv(source_data, parse_dates=["date"])
+    if set(daily.loc[daily.element.eq("PRCP"), "unit"]) != {"mm"}:
+        raise ValueError("Expected GHCN precipitation in mm.")
+    daily = daily.loc[daily.element.isin(["PRCP", "TMAX", "TMIN"])]
+    table = daily.pivot_table(index=["station_id", "date"], columns="element", values="value")
+    monthly = table.groupby([pd.Grouper(level="station_id"), pd.Grouper(level="date", freq="MS")])
+    counts, sums, means = monthly.count(), monthly.sum(), monthly.mean()
+    days = pd.Series(counts.index.get_level_values("date").days_in_month, index=counts.index)
+    result = pd.DataFrame(
+        {
+            "precipitation_mm": sums.PRCP.where(counts.PRCP.eq(days)),
+            "mean_daily_max_temperature_c": means.TMAX.where(counts.TMAX.ge(20)),
+            "mean_daily_min_temperature_c": means.TMIN.where(counts.TMIN.ge(20)),
+        }
+    ).dropna(how="all")
+    result.reset_index().to_parquet(output_monthly, index=False)
+    stations = gpd.read_file(source_stations).rename(columns={"name": "station_name"}).drop(columns=["lat", "lon"])
+    stations.to_parquet(output_stations)
+
+
+def swio_climate(source, output):
+    """Monthly SWIO rainfall and 2 m air temperature grids."""
+    climate = monthly_climate(source)
+    climate.to_netcdf(output, encoding={name: {"zlib": True, "complevel": 4} for name in climate.data_vars})
 
 
 def swio_runoff(source, output):
@@ -239,6 +302,7 @@ COMMANDS = {
     "hdb-gauges": hdb_gauges,
     "hdb-flows": hdb_flows,
     "swio-runoff": swio_runoff,
+    "swio-climate": swio_climate,
     "supply-zone-production": supply_zone_production,
     "reservoir-levels": reservoir_levels,
 }
@@ -254,6 +318,14 @@ def main():
     command = commands.add_parser("grdc-flows", help=grdc_flows.__doc__)
     command.add_argument("sources", type=Path, nargs="+")
     command.add_argument("output", type=Path)
+    command = commands.add_parser("grdc-stations", help=grdc_stations.__doc__)
+    command.add_argument("sources", type=Path, nargs="+")
+    command.add_argument("output", type=Path)
+    command = commands.add_parser("ghcn", help=ghcn.__doc__.splitlines()[0])
+    command.add_argument("source_data", type=Path)
+    command.add_argument("source_stations", type=Path)
+    command.add_argument("output_monthly", type=Path)
+    command.add_argument("output_stations", type=Path)
     command = commands.add_parser("water-assets", help=water_assets.__doc__)
     command.add_argument("reservoirs", type=Path)
     command.add_argument("treatment_plants", type=Path)
@@ -262,6 +334,10 @@ def main():
     args = parser.parse_args()
     if args.command == "grdc-flows":
         grdc_flows(args.sources, args.output)
+    elif args.command == "grdc-stations":
+        grdc_stations(args.sources, args.output)
+    elif args.command == "ghcn":
+        ghcn(args.source_data, args.source_stations, args.output_monthly, args.output_stations)
     elif args.command == "water-assets":
         water_assets(args.reservoirs, args.treatment_plants, args.wastewater_plants, args.outputs)
     else:

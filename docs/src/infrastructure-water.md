@@ -16,14 +16,20 @@ Later water rules read only these files.
 | `water/hydrology/hdb-gauges.geoparquet` | Gauge points, `station_id` and `reported_catchment_area_km2` | HDB gauge positions |
 | `water/hydrology/hdb-monthly-flows.parquet` | Monthly `volume_m3` and flow statistics by `station_id`, without repeats across books | Hydrology Data Book consolidated flows |
 | `water/hydrology/grdc-monthly-flows.parquet` | Monthly `volume_m3` by `grdc_station_id`, complete months only | GRDC daily discharge |
+| `water/hydrology/grdc-stations.geoparquet` | GRDC station points, `station_id` and `reported_catchment_area_km2` | GRDC daily file headers |
+| `water/hydrology/ghcn-monthly-climate.parquet` | Monthly station rainfall (complete months) and mean daily maximum and minimum temperature | NOAA GHCN daily records |
+| `water/hydrology/ghcn-stations.geoparquet` | GHCN station points and elevations | NOAA GHCN station list |
 | `water/hydrology/swio-runoff-monthly.nc` | Monthly surface and subsurface runoff depth (mm) on the SWIO grid | Tang et al. SWIO archive |
+| `water/hydrology/swio-climate-monthly.nc` | Monthly rainfall (mm, two methods) and mean 2 m air temperature on the SWIO grid | Tang et al. SWIO archive |
 | `water/supply/supply-zone-production-monthly.parquet` | Monthly surface and borehole production (m³) by `supply_zone` | Water Statistics Digest 2024, Table 40 |
 | `water/supply/reservoir-levels-monthly.parquet` | Monthly mean, minimum and maximum level (% of capacity) by reservoir | Water Statistics Digest 2024, Table 39 |
 
 ## Catchment inflow method
 
 The Port Louis pilot uses SWIO runoff from the Tang et al. ERA5-driven WRF grid.
-The same source is proposed for all 25 basins. Preprocessing sums the
+This source was proposed for all 25 basins, but its seasonal cycle does not
+match observations over Mauritius. See [SWIO diagnostics](#swio-diagnostics).
+Preprocessing sums the
 three-hourly runoff samples to monthly depths for each grid cell. Analysis then
 weights each cell by its overlap with the drainage area. The
 [WRF v4.2.1 CLM driver](https://github.com/wrf-model/WRF/blob/v4.2.1/phys/module_sf_clm.F)
@@ -44,8 +50,10 @@ comparisons.
 
 ### Gauge drainage areas
 
-`snakemake --cores 1 data/results/water/hydrology/gauge-catchments.geoparquet`
+`snakemake --cores 1 data/results/water/hydrology/gauge-catchments-hdb.geoparquet`
 delineates the area upstream of each HDB gauge with a reported catchment area.
+`gauge-catchments-grdc.geoparquet` does the same from the GRDC stations' own
+coordinates, as an independent check of gauge location.
 The processed copy of the 2021 national 1 m LiDAR DEM
 (`terrain/lidar-dem-2021-1m.tif`) is averaged to 20 m. A priority
 flood from the coast then routes every land cell to the sea through the lower
@@ -56,13 +64,42 @@ area is within 10% of the best match to its reported area. Each polygon
 includes the areas of gauges nested upstream.
 
 The output records reported and delineated areas, their ratio, the snap
-distance, and the next gauge downstream. Most gauges agree within 20% of the
-reported area. B01, G09, J01, J04 and W03 differ by more than 40%, and A03 and E01
-by about 25–33%. These differences may come from canals, transfers or
-coordinates on the wrong channel. Review them before using the gauges for
-donors. Near W04 and W05 the DEM has two parallel channels, each draining
-about 18.5 km². The nearest-point rule places the gauges on different
-channels, so the W05 polygon does not include W04's drainage area.
+distance, and the next gauge downstream.
+`snakemake --cores 1 data/results/water/hydrology/gauge-review` writes a map,
+an area scatter plot and `gauge-review.md`, listing each gauge that needs review
+with its issues. Of 28 gauges, 21 agree within 20% of the reported area. B01,
+G09, J01, J04 and W03 differ by more than 40%, and A03 and E01 by 25–33%.
+Delineating G09 from the GRDC coordinates gives the same area, so its location
+is not the cause. Canals or transfers may change its contributing area. Near
+W04 and W05 the DEM has two parallel channels, each draining about 18.5 km².
+The nearest-point rule places the gauges on different channels. The GRDC
+coordinates for W05 lie 815 m away, below a confluence, and give twice the
+reported area, so the HDB location fits better. Review these gauges before
+using them for validation or donors.
+
+### SWIO diagnostics
+
+`snakemake --cores 1 data/results/water/diagnostics/swio` compares SWIO with
+independent observations and writes figures and `swio-diagnostics.md`.
+
+- **Conversion.** Rainfall scaled up from SWIO's 6-second samples matches the
+  exact accumulated totals: 1.04 times, monthly correlation 0.998. This
+  supports the single-step sampling assumption used for runoff. SWIO runoff
+  follows SWIO rainfall month to month (correlation 0.93).
+- **Time axis.** SWIO 2 m temperature follows the observed seasons at the
+  Vacoas and Plaisance GHCN stations, warmest in January against February
+  observed (monthly correlation 0.90–0.94). The timestamps are therefore not
+  shifted.
+- **Rainfall.** SWIO's rainfall seasonality is wrong over Mauritius. At both
+  stations, SWIO's wettest month is October, while observed rainfall peaks in
+  February–March and is lowest in October. SWIO's annual rainfall is also about
+  55% higher than observed (2,935–3,018 mm against 1,886–1,991 mm).
+- **Streamflow.** SWIO runoff's seasonal cycle is negatively correlated with
+  observed flow at 16 of 17 gauges whose drainage areas match. Observed flows
+  peak in February–April and are lowest in October–December.
+
+SWIO runoff is therefore not usable for inflows or Pastor VMF as it stands.
+The archive's daily `T2M_MAX` is constant in time and should not be used.
 
 A representative unregulated gauge can provide a direct inflow series if
 needed. For an ungauged site requiring an observational estimate, select a
@@ -88,6 +125,11 @@ project environment active. [The pilot configuration](../../config/water/port_lo
 selects November 2023–October 2024, the Port Louis zone in Basin X, and the
 documented upstream supply paths. Reservoir catchment areas and the Midlands
 feeder design capacity come from the [Water Resources Unit reservoir descriptions](https://publicutilities.govmu.org/Pages/Water%20Sector/WRU.aspx).
+
+Observed storage comes from the seven reservoirs with monthly levels in the
+2024 Water Statistics Digest. They are Mare aux Vacoas, La Ferme, Mare Longue,
+La Nicoliere, Piton du Milieu, Midlands Dam (2015–2024) and Bagatelle Dam
+(2020–2024). Storage for other reservoirs is not observed.
 
 The workflow reads only processed data. It writes model inputs to
 `data/results/water/port-louis/inputs/` and model outputs to
