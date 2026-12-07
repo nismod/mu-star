@@ -1,1 +1,40 @@
 # Water
+
+## Catchment inflow method
+
+The Port Louis pilot uses SWIO runoff from the Tang et al. ERA5-driven WRF grid.
+The same source is proposed for all 25 basins. Aggregate the three-hourly runoff
+samples after weighting each cell by its overlap with the drainage area. The
+[WRF v4.2.1 CLM driver](https://github.com/wrf-model/WRF/blob/v4.2.1/phys/module_sf_clm.F)
+stores runoff depth from a single surface step. Divide by the archive's
+6-second WRF step, assuming the surface scheme runs every step, and treat
+each sample as the mean rate for the three-hour output interval. Convert
+the resulting depths to cubic metres and sum complete months. For the pilot,
+split each source basin's volume between the modeled reservoir catchment and
+the residual river catchment by drainage area. This conserves total basin
+inflow and avoids counting Bagatelle's tributaries twice.
+
+Compare the resulting monthly volumes with HDB and GRDC over each station's
+available overlap. Compare volumes at the station's contributing area. The
+pilot uses the station-to-main-basin area ratio where a station polygon is
+unavailable, and reports volume bias and monthly correlation. Use gauge codes
+and coordinates to crosswalk the two sources. Flag documented upstream
+reservoirs, transfers and abstractions when selecting a donor or interpreting
+comparisons.
+
+A representative unregulated gauge can provide a direct inflow series if
+needed. For an ungauged site requiring an observational estimate, select a
+donor with similar rainfall regime, elevation and catchment response. Scale
+its observed volume by the ratio of drainage areas. Exclude river-group
+totals and gauges with substantial upstream regulation from the direct and
+donor methods. Naturalise regulated observations only where storage changes,
+abstraction, return flows, and transfers can be accounted for in a consistent
+monthly balance. Pastor VMF sets the environmental target from the inflow
+climatology. It does not naturalise gauged flows.
+
+The header-only [donor](water/inflow_donors.csv) and [outlet](water/outlet_gauges.csv)
+templates can be copied to `Infrastructure/Water Demand/links/` in incoming
+data. The donor row identifies the target basin, selected station and method
+(`area_scaled`), with both drainage areas in km². An outlet row associates
+the modeled outlet node with the station chosen for comparison. These tables
+support review of choices before extending beyond the pilot.
