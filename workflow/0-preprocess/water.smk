@@ -1,97 +1,167 @@
 """
 Preprocess/clean water data prior to analysis.
+
+These are the only water rules that read {data}/incoming. Each writes one cleaned
+dataset under {data}/processed, using the formats and naming described in
+CONTRIBUTING.md ("Data layout"). Later water rules read only processed data.
+
+Build every processed water dataset with:
+snakemake -c1 preprocess_water
 """
 
-from pathlib import Path
+import glob
 
-import yaml
-
-
-rule label_water_nodes:
-    """
-    Add an asset_type and node_id fields to water asset nodes.
-
-    Test with:
-    snakemake -c1 data/processed/asset/water/potable/node.gpq
-    """
-    input:
-        res = "{data}/incoming/Infrastructure/Reservoirs and Dams/Reservoirs and Dams/reservoirs.gpkg",
-        wtw = "{data}/incoming/Infrastructure/Water Treatment Plant/wtp.gpkg",
-        wwtw = "{data}/incoming/Infrastructure/Wastewater Treatment Plant/wwtp.gpkg",
-    output:
-        res = "{data}/processed/asset/water/potable/area.gpq",
-        wtw = "{data}/processed/asset/water/potable/node.gpq",
-        wwtw = "{data}/processed/asset/water/waste/node.gpq",
-    run:
-        import geopandas as gpd
-        import pandas as pd
-
-        labels = {
-            "res": "reservoir",
-            "wtw": "water_treatment_works",
-            "wwtw": "waste_water_treatment_works",
-        }
-        data = {}
-        for short_code in dict(input).keys():
-            df = gpd.read_file(input[short_code])
-            df["asset_type"] = labels[short_code]
-            df["id"] = [f"{short_code}_{i}" for i in range(len(df))]
-            df.to_parquet(output[short_code])
-
-
-rule delineate_gauge_catchments:
-    """
-    Delineate the drainage area upstream of each gauge with a reported area.
-
-    Test with:
-    snakemake -c1 data/processed/water/gauge_catchments.gpkg
-    """
-    input:
-        dem="{data}/incoming/Natural/DEM/MNT_2021.tif",
-        gauges="{data}/incoming/Infrastructure/water_gages_HDB/gages_positions_HDB.gpkg",
-        code="src/water/catchments.py",
-    output:
-        "{data}/processed/water/gauge_catchments.gpkg",
-    params:
-        resolution_m=20,
-        snap_radius_m=250,
-    shell:
-        """
-        python -m water.catchments {input.dem:q} {input.gauges:q} {output:q} \
-            --resolution-m {params.resolution_m} --snap-radius-m {params.snap_radius_m}
-        """
-
-
-PORT_LOUIS_CONFIG = "config/water/port_louis.yaml"
-PORT_LOUIS_SETTINGS = yaml.safe_load(Path(PORT_LOUIS_CONFIG).read_text())
-PORT_LOUIS_TABLES = [
-    "network.json",
-    "inflow_monthly.parquet",
-    "environmental_flow.parquet",
-    "demand_monthly.parquet",
-    "storage_observed.parquet",
-    "flow_validation.parquet",
+WATER_PREPROCESSED = [
+    "asset/water/potable/reservoirs.geoparquet",
+    "asset/water/potable/treatment-plants.geoparquet",
+    "asset/water/waste/treatment-plants.geoparquet",
+    "terrain/lidar-dem-2021-1m.tif",
+    "water/basins.geoparquet",
+    "water/hydrology/hdb-gauges.geoparquet",
+    "water/hydrology/hdb-monthly-flows.parquet",
+    "water/hydrology/grdc-monthly-flows.parquet",
+    "water/hydrology/swio-runoff-monthly.nc",
+    "water/supply/supply-zone-production-monthly.parquet",
+    "water/supply/reservoir-levels-monthly.parquet",
 ]
+WATER_DIGEST = "{data}/incoming/Infrastructure/Water Demand/Digest_EnergyWater_Yr24_121125.xlsx"
 
 
-rule preprocess_port_louis_water:
+rule preprocess_water:
+    """
+    Convenience target: every processed water dataset.
+
+    Test with:
+    snakemake -c1 preprocess_water
+    """
     input:
-        settings=PORT_LOUIS_CONFIG,
-        gauge_catchments="{data}/processed/water/gauge_catchments.gpkg",
-        code=["src/water/port_louis.py", "src/water/swio.py", "src/water/pilot.py"],
-        sources=[f"{{data}}/incoming/{path}" for path in PORT_LOUIS_SETTINGS["sources"].values()],
-        grdc=lambda wc: [
-            f"{wc.data}/incoming/Natural/Hydrology/GRDC/{gauge['grdc']}_Q_Day.csv"
-            for gauge in PORT_LOUIS_SETTINGS["validation_gauges"].values()
-            if "grdc" in gauge
-        ],
+        expand("{data}/processed/{path}", data=config.get("data_root", "data"), path=WATER_PREPROCESSED),
+
+
+rule preprocess_water_assets:
+    """
+    Water supply and wastewater asset layers with clear attribute names, an
+    asset_type and an id field.
+
+    Test with:
+    snakemake -c1 data/processed/asset/water/potable/treatment-plants.geoparquet
+    """
+    input:
+        reservoirs = "{data}/incoming/Infrastructure/Reservoirs and Dams/Reservoirs and Dams/reservoirs.gpkg",
+        treatment_plants = "{data}/incoming/Infrastructure/Water Treatment Plant/wtp.gpkg",
+        wastewater_plants = "{data}/incoming/Infrastructure/Wastewater Treatment Plant/wwtp.gpkg",
     output:
-        expand("{{data}}/processed/water/port-louis/{table}", table=PORT_LOUIS_TABLES),
-    params:
-        incoming="{data}/incoming",
-        processed="{data}/processed/water/port-louis",
+        reservoirs = "{data}/processed/asset/water/potable/reservoirs.geoparquet",
+        treatment_plants = "{data}/processed/asset/water/potable/treatment-plants.geoparquet",
+        wastewater_plants = "{data}/processed/asset/water/waste/treatment-plants.geoparquet",
     shell:
-        (
-            "python -m water.port_louis preprocess {params.incoming:q} {params.processed:q} {input.settings:q}"
-            " --gauge-catchments {input.gauge_catchments:q}"
-        )
+        """
+        python -m water.preprocess water-assets \
+            {input.reservoirs:q} {input.treatment_plants:q} {input.wastewater_plants:q} \
+            {output.reservoirs:q} {output.treatment_plants:q} {output.wastewater_plants:q}
+        """
+
+
+rule preprocess_water_basins:
+    """
+    Main river basins, one polygon each.
+
+    Test with:
+    snakemake -c1 data/processed/water/basins.geoparquet
+    """
+    input:
+        "{data}/incoming/Natural/Catchment Areas/processed_basins/basins.gpkg",
+    output:
+        "{data}/processed/water/basins.geoparquet",
+    shell:
+        "python -m water.preprocess basins {input:q} {output:q}"
+
+
+rule preprocess_hdb_gauges:
+    """
+    Hydrology Data Book gauge locations with reported drainage areas.
+
+    Test with:
+    snakemake -c1 data/processed/water/hydrology/hdb-gauges.geoparquet
+    """
+    input:
+        "{data}/incoming/Infrastructure/water_gages_HDB/gages_positions_HDB.gpkg",
+    output:
+        "{data}/processed/water/hydrology/hdb-gauges.geoparquet",
+    shell:
+        "python -m water.preprocess hdb-gauges {input:q} {output:q}"
+
+
+rule preprocess_hdb_flows:
+    """
+    Monthly gauged flows from the consolidated Hydrology Data Book tables.
+
+    Test with:
+    snakemake -c1 data/processed/water/hydrology/hdb-monthly-flows.parquet
+    """
+    input:
+        "{data}/incoming/Natural/Hydrology/All Hydrology Data Books (from raw to processed data)/01_Processed_Data/05_Hydrology_Consolidated_Tables/mauritius_hydrology_book__flows__monthly_all_stations_all_books.csv",
+    output:
+        "{data}/processed/water/hydrology/hdb-monthly-flows.parquet",
+    shell:
+        "python -m water.preprocess hdb-flows {input:q} {output:q}"
+
+
+rule preprocess_grdc_flows:
+    """
+    Monthly volumes from every GRDC daily discharge file, complete months only.
+
+    Test with:
+    snakemake -c1 data/processed/water/hydrology/grdc-monthly-flows.parquet
+    """
+    input:
+        lambda wc: sorted(glob.glob(f"{wc.data}/incoming/Natural/Hydrology/GRDC/*_Q_Day.csv")),
+    output:
+        "{data}/processed/water/hydrology/grdc-monthly-flows.parquet",
+    shell:
+        "python -m water.preprocess grdc-flows {input:q} {output:q}"
+
+
+rule preprocess_swio_runoff:
+    """
+    Monthly SWIO (Tang et al. 2023) surface and subsurface runoff depth grids.
+
+    Test with:
+    snakemake -c1 data/processed/water/hydrology/swio-runoff-monthly.nc
+    """
+    input:
+        "{data}/incoming/Hazards/tang-2023-swio-downscaling/swio.zarr.tar",
+    output:
+        "{data}/processed/water/hydrology/swio-runoff-monthly.nc",
+    shell:
+        "python -m water.preprocess swio-runoff {input:q} {output:q}"
+
+
+rule preprocess_supply_zone_production:
+    """
+    Monthly potable water production by supply zone (Water Statistics Digest Table 40).
+
+    Test with:
+    snakemake -c1 data/processed/water/supply/supply-zone-production-monthly.parquet
+    """
+    input:
+        WATER_DIGEST,
+    output:
+        "{data}/processed/water/supply/supply-zone-production-monthly.parquet",
+    shell:
+        "python -m water.preprocess supply-zone-production {input:q} {output:q}"
+
+
+rule preprocess_reservoir_levels:
+    """
+    Monthly reservoir levels as a percentage of capacity (Water Statistics Digest Table 39).
+
+    Test with:
+    snakemake -c1 data/processed/water/supply/reservoir-levels-monthly.parquet
+    """
+    input:
+        WATER_DIGEST,
+    output:
+        "{data}/processed/water/supply/reservoir-levels-monthly.parquet",
+    shell:
+        "python -m water.preprocess reservoir-levels {input:q} {output:q}"

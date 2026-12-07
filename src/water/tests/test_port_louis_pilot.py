@@ -50,7 +50,7 @@ def test_swio_integrates_single_step_depth_over_three_hours(tmp_path):
     from numcodecs import Zlib
     from shapely.geometry import box
 
-    from water.swio import monthly_runoff
+    from water.swio import monthly_runoff_depth, monthly_volumes
 
     path = tmp_path / "swio.tar"
     crs = "EPSG:32740"
@@ -83,5 +83,7 @@ def test_swio_integrates_single_step_depth_over_three_hours(tmp_path):
             add(f"{name}/.zattrs", b'{"units": "mm"}')
             array(name, np.full((len(time), 2, 2), value), "0.0.0")
 
-    runoff = monthly_runoff(path, basins)
+    depth = monthly_runoff_depth(path)
+    assert depth.surface_runoff_mm.sum(("y", "x")).item() == pytest.approx(4 * 0.006 * 1800 * 8 * 29)
+    runoff = monthly_volumes(depth, basins)
     assert runoff.W.tolist() == pytest.approx([10_800 * 8 * 29])

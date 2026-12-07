@@ -1,10 +1,31 @@
 # Water
 
+## Processed water data
+
+`snakemake --cores 1 preprocess_water` cleans every incoming water source into
+`data/processed`, following the [data layout](https://github.com/nismod/mu-star/blob/development/CONTRIBUTING.md#data-layout).
+Later water rules read only these files.
+
+| Processed file | Contents | Incoming source |
+|---|---|---|
+| `asset/water/potable/reservoirs.geoparquet` | Reservoirs with `capacity_m3`, `max_surface_area_km2` and purposes | Reservoirs and Dams register |
+| `asset/water/potable/treatment-plants.geoparquet` | Water treatment plants with `capacity_m3_per_day` and the zones served | Water Treatment Plant layer |
+| `asset/water/waste/treatment-plants.geoparquet` | Wastewater treatment plants with capacity and discharge | Wastewater Treatment Plant layer |
+| `terrain/lidar-dem-2021-1m.tif` | 1 m LiDAR DEM as a Cloud Optimized GeoTIFF | `Natural/DEM/MNT_2021.tif` |
+| `water/basins.geoparquet` | One polygon per main basin, `basin_id` and `area_km2` | Processed catchment areas |
+| `water/hydrology/hdb-gauges.geoparquet` | Gauge points, `station_id` and `reported_catchment_area_km2` | HDB gauge positions |
+| `water/hydrology/hdb-monthly-flows.parquet` | Monthly `volume_m3` and flow statistics by `station_id`, without repeats across books | Hydrology Data Book consolidated flows |
+| `water/hydrology/grdc-monthly-flows.parquet` | Monthly `volume_m3` by `grdc_station_id`, complete months only | GRDC daily discharge |
+| `water/hydrology/swio-runoff-monthly.nc` | Monthly surface and subsurface runoff depth (mm) on the SWIO grid | Tang et al. SWIO archive |
+| `water/supply/supply-zone-production-monthly.parquet` | Monthly surface and borehole production (m³) by `supply_zone` | Water Statistics Digest 2024, Table 40 |
+| `water/supply/reservoir-levels-monthly.parquet` | Monthly mean, minimum and maximum level (% of capacity) by reservoir | Water Statistics Digest 2024, Table 39 |
+
 ## Catchment inflow method
 
 The Port Louis pilot uses SWIO runoff from the Tang et al. ERA5-driven WRF grid.
-The same source is proposed for all 25 basins. Aggregate the three-hourly runoff
-samples after weighting each cell by its overlap with the drainage area. The
+The same source is proposed for all 25 basins. Preprocessing sums the
+three-hourly runoff samples to monthly depths for each grid cell. Analysis then
+weights each cell by its overlap with the drainage area. The
 [WRF v4.2.1 CLM driver](https://github.com/wrf-model/WRF/blob/v4.2.1/phys/module_sf_clm.F)
 stores runoff depth from a single surface step. Divide by the archive's
 6-second WRF step, assuming the surface scheme runs every step, and treat
@@ -23,9 +44,10 @@ comparisons.
 
 ### Gauge drainage areas
 
-`snakemake --cores 1 data/processed/water/gauge_catchments.gpkg` delineates
-the area upstream of each HDB gauge with a reported catchment area. The 2021
-national DEM (`Natural/DEM/MNT_2021.tif`) is averaged to 20 m. A priority
+`snakemake --cores 1 data/results/water/hydrology/gauge-catchments.geoparquet`
+delineates the area upstream of each HDB gauge with a reported catchment area.
+The processed copy of the 2021 national 1 m LiDAR DEM
+(`terrain/lidar-dem-2021-1m.tif`) is averaged to 20 m. A priority
 flood from the coast then routes every land cell to the sea through the lower
 neighbour that first reached it, so pits and flats drain without a separate
 filling step. Recorded gauge coordinates rarely fall on the DEM channel.
@@ -67,8 +89,9 @@ selects November 2023–October 2024, the Port Louis zone in Basin X, and the
 documented upstream supply paths. Reservoir catchment areas and the Midlands
 feeder design capacity come from the [Water Resources Unit reservoir descriptions](https://publicutilities.govmu.org/Pages/Water%20Sector/WRU.aspx).
 
-The workflow writes inputs under `data/processed/water/port-louis/` and
-results under `data/results/water/port-louis/`. The 2024 Water Statistics
+The workflow reads only processed data. It writes model inputs to
+`data/results/water/port-louis/inputs/` and model outputs to
+`data/results/water/port-louis/outputs/`. The 2024 Water Statistics
 Digest supplies dated zone production and reservoir monthly mean levels.
 The October 2023 means initialise reservoir storage. The storage comparison
 uses the mean of model opening and closing volumes as a monthly mean proxy.

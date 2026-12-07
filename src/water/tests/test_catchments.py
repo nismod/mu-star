@@ -43,15 +43,16 @@ def test_nested_gauges_share_upstream_area(valley):
     cells = {"lower": (6, 3), "upper": (3, 3)}
     points = [Point((c + 0.5) * CELL_M, (dem.shape[0] - r - 0.5) * CELL_M) for r, c in cells.values()]
     gauges = gpd.GeoDataFrame(
-        {"station": list(cells), "catchment_area_station_km2": [15.0, 3.0]}, geometry=points, crs="EPSG:32740"
+        {"station_id": list(cells), "reported_catchment_area_km2": [15.0, 3.0]}, geometry=points, crs="EPSG:32740"
     )
-    catchments = gauge_catchments(dem, transform, "EPSG:32740", gauges, radius_m=0).set_index("station")
+    catchments = gauge_catchments(dem, transform, "EPSG:32740", gauges, radius_m=0).set_index("station_id")
     lower, upper = catchments.loc["lower"], catchments.loc["upper"]
-    assert upper.downstream_station == "lower"
-    assert lower.downstream_station is None
+    assert upper.downstream_station_id == "lower"
+    assert lower.downstream_station_id is None
     assert upper.geometry.within(lower.geometry.buffer(1))
-    assert catchments.geometry.area.div(1e6).to_numpy() == pytest.approx(catchments.delineated_area_km2.to_numpy())
-    assert lower.delineated_area_km2 > upper.delineated_area_km2
+    delineated = catchments.delineated_catchment_area_km2.to_numpy()
+    assert catchments.geometry.area.div(1e6).to_numpy() == pytest.approx(delineated)
+    assert lower.delineated_catchment_area_km2 > upper.delineated_catchment_area_km2
 
 
 def test_snap_prefers_nearest_cell_close_to_best_match():

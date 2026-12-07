@@ -130,7 +130,7 @@ def label_outlets(receiver, order, outlets):
 def gauge_catchments(dem, transform, crs, gauges, radius_m):
     """Return one drainage polygon per gauge with its area checks.
 
-    ``gauges`` holds station points and the reported catchment area in km². A
+    ``gauges`` holds ``station_id`` points and ``reported_catchment_area_km2``. A
     polygon covers the whole area upstream of the snapped outlet, including the
     areas of any gauges nested upstream.
     """
@@ -138,7 +138,7 @@ def gauge_catchments(dem, transform, crs, gauges, radius_m):
     cell_km2 = abs(transform.a * transform.e) / 1e6
     upstream_km2 = (upstream_cells(receiver, order) * cell_km2).reshape(dem.shape)
     points = gauges.geometry.to_crs(crs)
-    reported = gauges["catchment_area_station_km2"].to_numpy(float)
+    reported = gauges["reported_catchment_area_km2"].to_numpy(float)
     outlets, distances = snap(points, reported, upstream_km2, transform, radius_m)
     labels, downstream = label_outlets(receiver, order, outlets)
     own_label = labels[outlets]
@@ -164,13 +164,13 @@ def gauge_catchments(dem, transform, crs, gauges, radius_m):
     delineated = upstream_km2.ravel()[outlets]
     return gpd.GeoDataFrame(
         {
-            "station": gauges["station"].to_numpy(),
-            "reported_area_km2": reported,
-            "delineated_area_km2": delineated,
+            "station_id": gauges["station_id"].to_numpy(),
+            "reported_catchment_area_km2": reported,
+            "delineated_catchment_area_km2": delineated,
             "area_ratio": delineated / reported,
             "snap_distance_m": distances,
-            "downstream_station": [
-                gauges["station"].iloc[np.flatnonzero(own_label == parent)[0]] if parent else None
+            "downstream_station_id": [
+                gauges["station_id"].iloc[np.flatnonzero(own_label == parent)[0]] if parent else None
                 for parent in downstream
             ],
         },
@@ -188,14 +188,14 @@ def main():
     parser.add_argument("--snap-radius-m", type=float, default=250)
     args = parser.parse_args()
 
-    gauges = gpd.read_file(args.gauges)
+    gauges = gpd.read_parquet(args.gauges)
     # Without a reported area there is no basis for snapping to the right channel.
-    gauges = gauges.loc[gauges["catchment_area_station_km2"].gt(0)].reset_index(drop=True)
+    gauges = gauges.loc[gauges["reported_catchment_area_km2"].gt(0)].reset_index(drop=True)
     dem, transform, crs = read_dem(args.dem, args.resolution_m)
     catchments = gauge_catchments(dem, transform, crs, gauges, args.snap_radius_m)
     catchments["source"] = f"{args.dem.name} at {args.resolution_m:g} m, gauges from {args.gauges.name}"
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    catchments.to_file(args.output, driver="GPKG")
+    catchments.to_parquet(args.output)
     with pd.option_context("display.width", 200):
         print(catchments.drop(columns=["geometry", "source"]).round(2).to_string(index=False))
 

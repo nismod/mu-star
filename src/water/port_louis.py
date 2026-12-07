@@ -1,144 +1,125 @@
-"""Preprocess, run and summarize the Port Louis pilot."""
+"""Build model inputs for, run and summarize the Port Louis pilot.
+
+Reads only processed data (see workflow/0-preprocess/water.smk) and writes results.
+"""
 
 import argparse
-import calendar
 import json
 from pathlib import Path
 
 import geopandas as gpd
-import openpyxl
 import pandas as pd
+import xarray as xr
 import yaml
 
 from water.pilot import run_case, vmf
-from water.swio import monthly_runoff
+from water.swio import monthly_volumes
 
-MONTHS = {month: i for i, month in enumerate(calendar.month_abbr) if i}
+INPUT_TABLES = [
+    "network.json",
+    "inflow-monthly.parquet",
+    "environmental-flow.parquet",
+    "demand-monthly.parquet",
+    "storage-observed.parquet",
+    "flow-validation.parquet",
+]
 
 
-def _digest(path, network, dates):
-    book = openpyxl.load_workbook(path, read_only=True, data_only=True)
-    try:
-        rows = list(book["Table 40"].values)
-        zone_column = next(i for i, cell in enumerate(rows[4]) if str(cell).replace("-", "").strip() == "Port Louis")
-        year = None
-        production = {}
-        for row in rows[6:]:
-            label = str(row[0]).strip()
-            if label.isdigit():
-                year = int(label)
-            elif label in MONTHS:
-                date = pd.Timestamp(year, MONTHS[label], 1)
-                production[date] = [float(v) * 1e6 for v in row[zone_column : zone_column + 2]]
-        demand = pd.DataFrame.from_dict(production, orient="index", columns=["surface_m3", "borehole_m3"]).loc[dates]
+def _supply(paths, network, dates):
+    production = pd.read_parquet(paths["supply_zone_production"])
+    zone = production.loc[production.supply_zone.eq(network["zone"])].set_index("date")
+    if zone.empty:
+        raise ValueError(f"No production series for supply zone {network['zone']!r}.")
+    demand = zone.loc[dates, ["surface_water_m3", "borehole_m3", "source"]].rename(
+        columns={"surface_water_m3": "surface_m3"}
+    )
 
-        rows = list(book["Table 39"].values)
-        mean_columns = {int(v): i for i, v in enumerate(rows[4]) if isinstance(v, int)}
-        storage = {}
-        for name, dam in network["reservoirs"].items():
-            register_name = dam["register_name"].lower()
-            header = next(
-                i
-                for i, row in enumerate(rows[6:], start=6)
-                if any(register_name in str(v).lower() and "(capacity" in str(v).lower() for v in row[:2])
-            )
-            storage[name] = {
-                date: float(rows[header + date.month][mean_columns[date.year]]) * dam["max_volume_m3"] / 100
-                for date in dates.insert(0, dates[0] - pd.offsets.MonthBegin())
-            }
-        observed = pd.DataFrame(storage).rename_axis("date")
-    finally:
-        book.close()
-    demand["source"] = "Water Statistics Digest 2024, Table 40"
-    observed["source"] = "Water Statistics Digest 2024, Table 39 monthly means"
+    levels = pd.read_parquet(paths["reservoir_levels"]).set_index(["reservoir_name", "date"])
+    level_dates = dates.insert(0, dates[0] - pd.offsets.MonthBegin()).rename("date")
+    observed = pd.DataFrame(
+        {
+            name: levels.loc[dam["level_series_name"]].mean_level_pct.loc[level_dates] * dam["max_volume_m3"] / 100
+            for name, dam in network["reservoirs"].items()
+        },
+        index=level_dates,
+    )
+    observed["source"] = f"{levels.source.iloc[0]} monthly means"
     return demand, observed
 
 
-def _validation(roots, settings, runoff, catchments):
-    hdb = pd.read_csv(roots["hdb_flows"])
+def _validation(paths, settings, runoff, catchments):
+    hdb = pd.read_parquet(paths["hdb_flows"]).dropna(subset=["volume_m3"]).set_index("date")
+    grdc = pd.read_parquet(paths["grdc_flows"]).set_index("date")
     results = []
     for station, config in settings.items():
-        basin = config["basin"]
         modeled = runoff[station].rename("swio_m3")
-        selected = hdb.loc[hdb.station_code.eq(station)].dropna(subset=["volume_Mm3"])
-        observed = selected.assign(date=pd.to_datetime(selected[["year", "month"]].assign(day=1)))
-        distinct = observed[["date", "volume_Mm3"]].drop_duplicates().set_index("date")
-        if not distinct.index.is_unique:
-            raise ValueError(f"Conflicting HDB streamflows for {station}.")
-        observations = {"HDB": distinct["volume_Mm3"] * 1e6}
+        observations = {"HDB": hdb.loc[hdb.station_id.eq(station), "volume_m3"]}
         if "grdc" in config:
-            raw = pd.read_csv(roots[config["grdc"]], sep=";", comment="#", encoding="latin1")
-            daily = raw[" Value"].where(raw[" Value"] >= 0).set_axis(pd.to_datetime(raw["YYYY-MM-DD"])) * 86400
-            monthly = daily.resample("MS")
-            count = monthly.count()
-            observations["GRDC"] = monthly.sum().loc[count.eq(count.index.days_in_month)]
-        area = catchments.at[station, "delineated_area_km2"]
+            observations["GRDC"] = grdc.loc[grdc.grdc_station_id.eq(config["grdc"]), "volume_m3"]
+        area = catchments.at[station, "delineated_catchment_area_km2"]
         for source, values in observations.items():
             table = pd.concat([modeled, values.rename("observed_m3")], axis=1, join="inner").dropna()
-            results.append(table.assign(station_id=station, basin=basin, source=source, catchment_area_km2=area))
+            results.append(
+                table.assign(station_id=station, basin_id=config["basin"], source=source, catchment_area_km2=area)
+            )
     return pd.concat(results).rename_axis("date")
 
 
-def preprocess(incoming, output, settings_path, gauge_catchments):
+def build(processed, output, settings_path, gauge_catchments):
     network = yaml.safe_load(settings_path.read_text())
     sources = network.pop("sources")
-    roots = {name: incoming / path for name, path in sources.items()}
-    for gauge in network["validation_gauges"].values():
-        station = gauge.get("grdc")
-        if station:
-            roots[station] = incoming / f"Natural/Hydrology/GRDC/{station}_Q_Day.csv"
+    paths = {name: processed / path for name, path in sources.items()}
 
-    basins = gpd.read_file(roots["basins"]).dissolve(by="main_basin")
+    basins = gpd.read_parquet(paths["basins"]).set_index("basin_id")
     source_basins = sorted({dam["basin"] for dam in network["reservoirs"].values()})
     basins = basins.loc[source_basins]
-    areas = basins.area / 1e6
-    reservoirs = gpd.read_file(roots["reservoirs"]).set_index("name")
-    plants = gpd.read_file(roots["plants"]).set_index("Name")
+    reservoirs = gpd.read_parquet(paths["reservoirs"]).set_index("name")
+    plants = gpd.read_parquet(paths["treatment_plants"]).set_index("name")
     for dam in network["reservoirs"].values():
-        dam["max_volume_m3"] = float(reservoirs.at[dam["register_name"], "capacity_Mm3"]) * 1e6
-        dam["area_fraction"] = float(dam["local_area_km2"] / areas[dam["basin"]])
+        dam["max_volume_m3"] = float(reservoirs.at[dam["register_name"], "capacity_m3"])
+        dam["area_fraction"] = float(dam["local_area_km2"] / basins.at[dam["basin"], "area_km2"])
         dam["source"] = sources["reservoirs"]
     for plant in network["plants"].values():
-        plant["max_flow_m3d"] = float(plants.at[plant["register_name"], "cap_m3d"])
-        plant["source"] = sources["plants"]
+        plant["max_flow_m3d"] = float(plants.at[plant["register_name"], "capacity_m3_per_day"])
+        plant["source"] = sources["treatment_plants"]
     for transfer in network["transfers"].values():
         transfer["max_flow_m3d"] = transfer["capacity_m3s"] * 86400
         transfer["source"] = "Mauritius Water Resources Unit, Reservoirs"
 
     dates = pd.date_range(network["start"], network["end"], freq="MS", name="date")
-    demand, observed = _digest(roots["digest"], network, dates)
+    demand, observed = _supply(paths, network, dates)
     for name, dam in network["reservoirs"].items():
         dam["initial_volume_m3"] = float(observed[name].iloc[0])
         dam["initial_volume_source"] = f"October 2023 mean, {observed['source'].iloc[0]}"
 
-    # Integrate gauge drainage areas in the same pass over the runoff archive.
     stations = list(network["validation_gauges"])
-    catchments = gpd.read_file(gauge_catchments).set_index("station")
+    catchments = gpd.read_parquet(gauge_catchments).set_index("station_id")
     missing = sorted(set(stations) - set(catchments.index))
     if missing:
         raise ValueError(f"No delineated drainage area for validation gauges {missing}.")
     catchments = catchments.loc[stations].to_crs(basins.crs)
     areas_of_interest = pd.concat([basins[["geometry"]], catchments[["geometry"]]])
-    integrated = monthly_runoff(roots["swio"], areas_of_interest)
+    with xr.open_dataset(paths["swio_runoff"]) as runoff_depth:
+        integrated = monthly_volumes(runoff_depth, areas_of_interest)
     runoff = integrated[source_basins]
-    comparisons = _validation(roots, network["validation_gauges"], integrated[stations], catchments)
+    comparisons = _validation(paths, network["validation_gauges"], integrated[stations], catchments)
     output.mkdir(parents=True, exist_ok=True)
-    runoff.assign(source=sources["swio"]).to_parquet(output / "inflow_monthly.parquet")
+    runoff.assign(source=sources["swio_runoff"]).to_parquet(output / "inflow-monthly.parquet")
     vmf(runoff).rename_axis("month").assign(source="Pastor VMF from SWIO").to_parquet(
-        output / "environmental_flow.parquet"
+        output / "environmental-flow.parquet"
     )
-    demand.to_parquet(output / "demand_monthly.parquet")
-    observed.to_parquet(output / "storage_observed.parquet")
-    comparisons.to_parquet(output / "flow_validation.parquet")
+    demand.to_parquet(output / "demand-monthly.parquet")
+    observed.to_parquet(output / "storage-observed.parquet")
+    comparisons.to_parquet(output / "flow-validation.parquet")
     (output / "network.json").write_text(json.dumps(network, indent=2) + "\n")
 
 
-def run(processed, output, costs_path):
-    network = json.loads((processed / "network.json").read_text())
+def run(inputs, output, costs_path):
+    network = json.loads((inputs / "network.json").read_text())
     costs = pd.read_csv(costs_path, index_col="component")["cost"]
-    runoff = pd.read_parquet(processed / "inflow_monthly.parquet").drop(columns="source")
-    demand = pd.read_parquet(processed / "demand_monthly.parquet").drop(columns="source")
-    vmf_profile = pd.read_parquet(processed / "environmental_flow.parquet").drop(columns="source")
+    runoff = pd.read_parquet(inputs / "inflow-monthly.parquet").drop(columns="source")
+    demand = pd.read_parquet(inputs / "demand-monthly.parquet").drop(columns="source")
+    vmf_profile = pd.read_parquet(inputs / "environmental-flow.parquet").drop(columns="source")
     inflow = runoff.loc[demand.index]
     targets = vmf_profile.loc[inflow.index.month].set_axis(inflow.index)
     outage_month = inflow.sum(axis=1).idxmin()
@@ -171,7 +152,7 @@ def run(processed, output, costs_path):
         output / "outages.csv", index=False
     )
 
-    gauges = pd.read_parquet(processed / "flow_validation.parquet")
+    gauges = pd.read_parquet(inputs / "flow-validation.parquet")
     metrics = []
     for (station, source), rows in gauges.groupby(["station_id", "source"]):
         m, o = rows.swio_m3, rows.observed_m3
@@ -185,8 +166,8 @@ def run(processed, output, costs_path):
                 "monthly_correlation": m.corr(o),
             }
         )
-    pd.DataFrame(metrics).to_csv(output / "runoff_validation.csv", index=False)
-    observed = pd.read_parquet(processed / "storage_observed.parquet")
+    pd.DataFrame(metrics).to_csv(output / "runoff-validation.csv", index=False)
+    observed = pd.read_parquet(inputs / "storage-observed.parquet")
     storage_rows = []
     for name in network["reservoirs"]:
         prior = float(network["reservoirs"][name]["initial_volume_m3"])
@@ -202,21 +183,21 @@ def run(processed, output, costs_path):
                 }
             )
         )
-    pd.concat(storage_rows).to_csv(output / "storage_validation.csv", index_label="date")
+    pd.concat(storage_rows).to_csv(output / "storage-validation.csv", index_label="date")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["preprocess", "run"])
+    parser.add_argument("command", choices=["build", "run"])
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("config", type=Path)
-    parser.add_argument("--gauge-catchments", type=Path, help="Delineated gauge drainage areas (preprocess)")
+    parser.add_argument("--gauge-catchments", type=Path, help="Delineated gauge drainage areas (build)")
     args = parser.parse_args()
-    if args.command == "preprocess":
+    if args.command == "build":
         if args.gauge_catchments is None:
-            parser.error("preprocess requires --gauge-catchments")
-        preprocess(args.input, args.output, args.config, args.gauge_catchments)
+            parser.error("build requires --gauge-catchments")
+        build(args.input, args.output, args.config, args.gauge_catchments)
     else:
         run(args.input, args.output, args.config)
 
