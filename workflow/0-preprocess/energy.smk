@@ -6,7 +6,7 @@ the public data:
 - build_provided_energy_network builds provided-mauritius from the provided substations, lines and power plants (for
   Mauritius, CEB's substations, 66 kV lines and power plants).
 - build_inferred_energy_network with variant=provided builds inferred-provided-<region>: the provided substations,
-  lines and power plants plus a distribution network estimated along the OpenStreetMap roads near lit areas.
+  lines and power plants, with a distribution network estimated along the OpenStreetMap roads near lit areas.
 - build_inferred_energy_network with variant=osm builds inferred-osm-<region> from public data: the OpenStreetMap
   substations and power plants, with a distribution network estimated as for inferred-provided-<region>.
 

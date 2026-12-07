@@ -96,8 +96,8 @@ Three networks are built, each named by its sources and saved in
 - `build_provided_energy_network` builds `provided-mauritius` from the
   substations, transmission lines and power plants in `provided/`.
 - `build_inferred_energy_network` with `variant=provided` builds
-  `inferred-provided-<region>`: the provided substations, lines and plants plus
-  an estimated distribution network. One line runs along each drivable
+  `inferred-provided-<region>`: the provided substations, lines and plants,
+  with an estimated distribution network. One line runs along each drivable
   OpenStreetMap road within 1 km of a target or a power asset, representing the
   medium- and low-voltage lines together; a line joins each substation and
   plant to the nearest road, and a transformer joins lines of two voltages
@@ -267,10 +267,11 @@ as out of service, such as an operator's normally open points, are open.
 
 A failed line or transformer cuts off the nodes downstream of it until it is
 repaired, without switching. The demand the power flow supplies to those nodes
-with nothing failed is unmet, less what a thermal or hydro plant among them can
-supply. The connections that the build adds from a substation or plant to the
-nearest road fail with that substation or plant. Nodes are not failed: a node's
-failure would cut off the same nodes as the failure of the line that feeds it.
+with nothing failed is unmet, except for what a thermal or hydro plant among
+them can supply. The connections that the build adds from a substation or plant
+to the nearest road fail with that substation or plant. Nodes are not failed: a
+node's failure would cut off the same nodes as the failure of the line that
+feeds it.
 
 #### Results
 
