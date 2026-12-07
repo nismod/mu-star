@@ -302,7 +302,7 @@ table to map:
 | `line_ids` | The network's lines that make up a transmission line, or the distribution line itself. |
 | `in_service` | False for an open line or transformer of the distribution network. |
 | `inferred` | True where the network marks the component as estimated. |
-| `inferred_in_service` | For a line or transformer, true where the analysis, not the network, set whether it is in service. |
+| `inferred_in_service` | For a line or transformer, true where the workflow set the service status (switch open or closed) rather than taking it from data. |
 
 The other files:
 
