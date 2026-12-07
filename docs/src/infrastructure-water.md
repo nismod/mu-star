@@ -15,12 +15,32 @@ the residual river catchment by drainage area. This conserves total basin
 inflow and avoids counting Bagatelle's tributaries twice.
 
 Compare the resulting monthly volumes with HDB and GRDC over each station's
-available overlap. Compare volumes at the station's contributing area. The
-pilot uses the station-to-main-basin area ratio where a station polygon is
-unavailable, and reports volume bias and monthly correlation. Use gauge codes
-and coordinates to crosswalk the two sources. Flag documented upstream
+available overlap. Integrate SWIO runoff over each station's own drainage
+area, then report volume bias and monthly correlation. Use gauge codes and
+coordinates to crosswalk the two sources. Flag documented upstream
 reservoirs, transfers and abstractions when selecting a donor or interpreting
 comparisons.
+
+### Gauge drainage areas
+
+`snakemake --cores 1 data/processed/water/gauge_catchments.gpkg` delineates
+the area upstream of each HDB gauge with a reported catchment area. The 2021
+national DEM (`Natural/DEM/MNT_2021.tif`) is averaged to 20 m. A priority
+flood from the coast then routes every land cell to the sea through the lower
+neighbour that first reached it, so pits and flats drain without a separate
+filling step. Recorded gauge coordinates rarely fall on the DEM channel.
+Within 250 m of the gauge, each gauge snaps to the nearest cell whose upstream
+area is within 10% of the best match to its reported area. Each polygon
+includes the areas of gauges nested upstream.
+
+The output records reported and delineated areas, their ratio, the snap
+distance, and the next gauge downstream. Most gauges agree within 20% of the
+reported area. B01, G09, J01, J04 and W03 differ by more than 40%, and A03 and E01
+by about 25–33%. These differences may come from canals, transfers or
+coordinates on the wrong channel. Review them before using the gauges for
+donors. Near W04 and W05 the DEM has two parallel channels, each draining
+about 18.5 km². The nearest-point rule places the gauges on different
+channels, so the W05 polygon does not include W04's drainage area.
 
 A representative unregulated gauge can provide a direct inflow series if
 needed. For an ungauged site requiring an observational estimate, select a

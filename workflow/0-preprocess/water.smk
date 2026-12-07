@@ -39,6 +39,29 @@ rule label_water_nodes:
             df.to_parquet(output[short_code])
 
 
+rule delineate_gauge_catchments:
+    """
+    Delineate the drainage area upstream of each gauge with a reported area.
+
+    Test with:
+    snakemake -c1 data/processed/water/gauge_catchments.gpkg
+    """
+    input:
+        dem="{data}/incoming/Natural/DEM/MNT_2021.tif",
+        gauges="{data}/incoming/Infrastructure/water_gages_HDB/gages_positions_HDB.gpkg",
+        code="src/water/catchments.py",
+    output:
+        "{data}/processed/water/gauge_catchments.gpkg",
+    params:
+        resolution_m=20,
+        snap_radius_m=250,
+    shell:
+        """
+        python -m water.catchments {input.dem:q} {input.gauges:q} {output:q} \
+            --resolution-m {params.resolution_m} --snap-radius-m {params.snap_radius_m}
+        """
+
+
 PORT_LOUIS_CONFIG = "config/water/port_louis.yaml"
 PORT_LOUIS_SETTINGS = yaml.safe_load(Path(PORT_LOUIS_CONFIG).read_text())
 PORT_LOUIS_TABLES = [
@@ -54,6 +77,7 @@ PORT_LOUIS_TABLES = [
 rule preprocess_port_louis_water:
     input:
         settings=PORT_LOUIS_CONFIG,
+        gauge_catchments="{data}/processed/water/gauge_catchments.gpkg",
         code=["src/water/port_louis.py", "src/water/swio.py", "src/water/pilot.py"],
         sources=[f"{{data}}/incoming/{path}" for path in PORT_LOUIS_SETTINGS["sources"].values()],
         grdc=lambda wc: [
@@ -67,4 +91,7 @@ rule preprocess_port_louis_water:
         incoming="{data}/incoming",
         processed="{data}/processed/water/port-louis",
     shell:
-        "python -m water.port_louis preprocess {params.incoming:q} {params.processed:q} {input.settings:q}"
+        (
+            "python -m water.port_louis preprocess {params.incoming:q} {params.processed:q} {input.settings:q}"
+            " --gauge-catchments {input.gauge_catchments:q}"
+        )

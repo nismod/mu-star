@@ -54,14 +54,12 @@ def _digest(path, network, dates):
     return demand, observed
 
 
-def _validation(roots, settings, runoff, area_km2):
-    gauge_info = gpd.read_file(roots["gauges"]).set_index("station")
+def _validation(roots, settings, runoff, catchments):
     hdb = pd.read_csv(roots["hdb_flows"])
     results = []
     for station, config in settings.items():
         basin = config["basin"]
-        area = gauge_info.at[station, "catchment_area_station_km2"]
-        modeled = (runoff[basin] * area / area_km2[basin]).rename("swio_m3")
+        modeled = runoff[station].rename("swio_m3")
         selected = hdb.loc[hdb.station_code.eq(station)].dropna(subset=["volume_Mm3"])
         observed = selected.assign(date=pd.to_datetime(selected[["year", "month"]].assign(day=1)))
         distinct = observed[["date", "volume_Mm3"]].drop_duplicates().set_index("date")
@@ -74,13 +72,14 @@ def _validation(roots, settings, runoff, area_km2):
             monthly = daily.resample("MS")
             count = monthly.count()
             observations["GRDC"] = monthly.sum().loc[count.eq(count.index.days_in_month)]
+        area = catchments.at[station, "delineated_area_km2"]
         for source, values in observations.items():
             table = pd.concat([modeled, values.rename("observed_m3")], axis=1, join="inner").dropna()
-            results.append(table.assign(station_id=station, basin=basin, source=source))
+            results.append(table.assign(station_id=station, basin=basin, source=source, catchment_area_km2=area))
     return pd.concat(results).rename_axis("date")
 
 
-def preprocess(incoming, output, settings_path):
+def preprocess(incoming, output, settings_path, gauge_catchments):
     network = yaml.safe_load(settings_path.read_text())
     sources = network.pop("sources")
     roots = {name: incoming / path for name, path in sources.items()}
@@ -112,8 +111,17 @@ def preprocess(incoming, output, settings_path):
         dam["initial_volume_m3"] = float(observed[name].iloc[0])
         dam["initial_volume_source"] = f"October 2023 mean, {observed['source'].iloc[0]}"
 
-    runoff = monthly_runoff(roots["swio"], basins)
-    comparisons = _validation(roots, network["validation_gauges"], runoff, areas)
+    # Integrate gauge drainage areas in the same pass over the runoff archive.
+    stations = list(network["validation_gauges"])
+    catchments = gpd.read_file(gauge_catchments).set_index("station")
+    missing = sorted(set(stations) - set(catchments.index))
+    if missing:
+        raise ValueError(f"No delineated drainage area for validation gauges {missing}.")
+    catchments = catchments.loc[stations].to_crs(basins.crs)
+    areas_of_interest = pd.concat([basins[["geometry"]], catchments[["geometry"]]])
+    integrated = monthly_runoff(roots["swio"], areas_of_interest)
+    runoff = integrated[source_basins]
+    comparisons = _validation(roots, network["validation_gauges"], integrated[stations], catchments)
     output.mkdir(parents=True, exist_ok=True)
     runoff.assign(source=sources["swio"]).to_parquet(output / "inflow_monthly.parquet")
     vmf(runoff).rename_axis("month").assign(source="Pastor VMF from SWIO").to_parquet(
@@ -171,6 +179,7 @@ def run(processed, output, costs_path):
             {
                 "station_id": station,
                 "source": source,
+                "catchment_area_km2": rows.catchment_area_km2.iloc[0],
                 "months": len(rows),
                 "volume_bias_pct": (m.sum() / o.sum() - 1) * 100,
                 "monthly_correlation": m.corr(o),
@@ -202,9 +211,14 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("config", type=Path)
+    parser.add_argument("--gauge-catchments", type=Path, help="Delineated gauge drainage areas (preprocess)")
     args = parser.parse_args()
-    function = preprocess if args.command == "preprocess" else run
-    function(args.input, args.output, args.config)
+    if args.command == "preprocess":
+        if args.gauge_catchments is None:
+            parser.error("preprocess requires --gauge-catchments")
+        preprocess(args.input, args.output, args.config, args.gauge_catchments)
+    else:
+        run(args.input, args.output, args.config)
 
 
 if __name__ == "__main__":

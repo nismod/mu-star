@@ -41,6 +41,5 @@ sources:
   reservoirs: Infrastructure/Reservoirs and Dams/Reservoirs and Dams/reservoirs.gpkg
   plants: Infrastructure/Water Treatment Plant/wtp.gpkg
   digest: Infrastructure/Water Demand/Digest_EnergyWater_Yr24_121125.xlsx
-  gauges: Infrastructure/water_gages_HDB/gages_positions_HDB.gpkg
   hdb_flows: >-
     Natural/Hydrology/All Hydrology Data Books (from raw to processed data)/01_Processed_Data/05_Hydrology_Consolidated_Tables/mauritius_hydrology_book__flows__monthly_all_stations_all_books.csv
