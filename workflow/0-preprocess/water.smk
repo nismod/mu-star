@@ -2,6 +2,10 @@
 Preprocess/clean water data prior to analysis.
 """
 
+from pathlib import Path
+
+import yaml
+
 
 rule label_water_nodes:
     """
@@ -33,3 +37,34 @@ rule label_water_nodes:
             df["asset_type"] = labels[short_code]
             df["id"] = [f"{short_code}_{i}" for i in range(len(df))]
             df.to_parquet(output[short_code])
+
+
+PORT_LOUIS_CONFIG = "config/water/port_louis.yaml"
+PORT_LOUIS_SETTINGS = yaml.safe_load(Path(PORT_LOUIS_CONFIG).read_text())
+PORT_LOUIS_TABLES = [
+    "network.json",
+    "inflow_monthly.parquet",
+    "environmental_flow.parquet",
+    "demand_monthly.parquet",
+    "storage_observed.parquet",
+    "flow_validation.parquet",
+]
+
+
+rule preprocess_port_louis_water:
+    input:
+        settings=PORT_LOUIS_CONFIG,
+        code=["src/water/port_louis.py", "src/water/swio.py", "src/water/pilot.py"],
+        sources=[f"{{data}}/incoming/{path}" for path in PORT_LOUIS_SETTINGS["sources"].values()],
+        grdc=lambda wc: [
+            f"{wc.data}/incoming/Natural/Hydrology/GRDC/{gauge['grdc']}_Q_Day.csv"
+            for gauge in PORT_LOUIS_SETTINGS["validation_gauges"].values()
+            if "grdc" in gauge
+        ],
+    output:
+        expand("{{data}}/processed/water/port-louis/{table}", table=PORT_LOUIS_TABLES),
+    params:
+        incoming="{data}/incoming",
+        processed="{data}/processed/water/port-louis",
+    shell:
+        "python -m water.port_louis preprocess {params.incoming:q} {params.processed:q} {input.settings:q}"

@@ -38,3 +38,26 @@ data. The donor row identifies the target basin, selected station and method
 (`area_scaled`), with both drainage areas in km². An outlet row associates
 the modeled outlet node with the station chosen for comparison. These tables
 support review of choices before extending beyond the pilot.
+
+## Port Louis pilot
+
+Run `snakemake --cores 1 water_port_louis` from the repository root with the
+project environment active. [The pilot configuration](../../config/water/port_louis.yaml)
+selects November 2023–October 2024, the Port Louis zone in Basin X, and the
+documented upstream supply paths. Reservoir catchment areas and the Midlands
+feeder design capacity come from the [Water Resources Unit reservoir descriptions](https://publicutilities.govmu.org/Pages/Water%20Sector/WRU.aspx).
+
+The workflow writes inputs under `data/processed/water/port-louis/` and
+results under `data/results/water/port-louis/`. The 2024 Water Statistics
+Digest supplies dated zone production and reservoir monthly mean levels.
+The October 2023 means initialise reservoir storage. The storage comparison
+uses the mean of model opening and closing volumes as a monthly mean proxy.
+
+Pywr uses plant nameplate capacities as upper bounds, with no fixed share of
+zone demand for individual plants. Borehole volumes supply the zone
+independently. The river outlets reserve Pastor VMF targets computed from
+the 1991–2024 calendar-month flow climatology. The model replays the same
+year with each plant or reservoir isolated for the month of lowest combined
+source runoff. Isolated reservoirs retain their contents. New local runoff
+bypasses them to the downstream reach, and storage returns to service the
+following month.

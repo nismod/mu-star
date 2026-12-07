@@ -1,0 +1,5 @@
+component,cost
+environmental_mrf,-100
+demand_municipal,-50
+reservoir,-5
+interbasin_transfer,1

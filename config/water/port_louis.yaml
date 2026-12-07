@@ -1,0 +1,46 @@
+start: "2023-11"
+end: "2024-10"
+zone: Port Louis
+receiving_basin: X
+# Areas and feeder design capacity: Mauritius Water Resources Unit reservoir descriptions.
+reservoirs:
+  bagatelle_dam:
+    register_name: Bagatelle
+    basin: W
+    local_area_km2: 25.85
+  midlands_dam:
+    register_name: Midlands
+    basin: E
+    local_area_km2: 17.2
+  la_nicoliere_reservoir:
+    register_name: La Nicoliere
+    basin: A
+    local_area_km2: 1.08
+plants:
+  pailles_wtp:
+    register_name: Pailles WTP
+    intake: river_W
+  bagatelle_wtp:
+    register_name: Bagatelle WTP
+    intake: bagatelle_dam
+  la_nicoliere_wtp:
+    register_name: La Nicoliete WTP
+    intake: la_nicoliere_reservoir
+transfers:
+  la_nicoliere_feeder:
+    from: downstream_midlands_dam
+    to: la_nicoliere_reservoir
+    capacity_m3s: 4.25
+validation_gauges:
+  A03: {basin: A}
+  W05: {basin: W, grdc: "1689200"}
+  E07: {basin: E, grdc: "1689300"}
+sources:
+  swio: Hazards/tang-2023-swio-downscaling/swio.zarr.tar
+  basins: Natural/Catchment Areas/processed_basins/basins.gpkg
+  reservoirs: Infrastructure/Reservoirs and Dams/Reservoirs and Dams/reservoirs.gpkg
+  plants: Infrastructure/Water Treatment Plant/wtp.gpkg
+  digest: Infrastructure/Water Demand/Digest_EnergyWater_Yr24_121125.xlsx
+  gauges: Infrastructure/water_gages_HDB/gages_positions_HDB.gpkg
+  hdb_flows: >-
+    Natural/Hydrology/All Hydrology Data Books (from raw to processed data)/01_Processed_Data/05_Hydrology_Consolidated_Tables/mauritius_hydrology_book__flows__monthly_all_stations_all_books.csv
