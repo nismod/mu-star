@@ -207,10 +207,60 @@ the tests you will need access to the shared data.
 Locally, data follows this convention (referenced by the Snakemake paths):
 
 ```
-data/incoming/    # source data, as downloaded — never edited by hand
-data/processed/   # intermediate data produced by preprocessing rules
-data/results/         # analysis results
+data/incoming/    # source data, as received or downloaded — never edited by hand
+data/processed/   # cleaned data, written only by preprocess rules
+data/results/     # everything derived from processed data
 ```
+
+### Data layout
+
+Source data arrives in many formats, layouts and naming styles. Preprocessing
+cleans it once, at the edge of the workflow, so the analysis depends only on
+data we control.
+
+- **Only preprocess rules read `data/incoming`.** These rules live in
+  `workflow/0-preprocess/`. Each one should read one source and write one
+  cleaned dataset (or a closely related set) under `data/processed`. Fetch
+  rules may also download into `data/incoming`.
+- **Every other rule reads `data/processed` (and `config/`), never
+  `data/incoming`.** It writes to `data/results`. This includes derived inputs
+  such as delineated catchments or a model's input tables.
+- **The analysis must run from a snapshot of `data/processed`.** Someone with a
+  copy of `data/processed` and no `data/incoming` should be able to reproduce
+  every result. Snakemake then treats the processed files as given.
+- **Preprocessing cleans; it does not analyse.** Converting formats and units,
+  renaming, reprojecting, reshaping tables, dropping duplicates and checking
+  source data all belong in preprocessing. Modelling choices such as
+  thresholds, scenarios and calibration belong downstream, where reviewers
+  expect them.
+
+Processed data should use efficient, standard formats:
+
+| Kind of data | Format | Extension |
+|---|---|---|
+| Vector features | GeoParquet | `.geoparquet` |
+| Tables | Parquet (CSV only for small summaries meant for people) | `.parquet` |
+| Rasters | Cloud Optimized GeoTIFF, compressed, with internal overviews | `.tif` |
+| Gridded time series and data cubes | netCDF or Zarr, with CRS metadata | `.nc`, `.zarr` |
+
+Name things so a reader does not need the source documentation:
+
+- **Files and folders:** lowercase words joined by hyphens, saying what the data
+  is and its time step where relevant, such as
+  `water/hydrology/hdb-monthly-flows.parquet`. Group them by sector, then by
+  theme.
+- **Columns and attributes:** `snake_case`, with the unit as a suffix:
+  `capacity_m3`, `mean_flow_m3_per_s`, `area_km2`, `mean_level_pct`.
+  Identifiers end in `_id`, as in `station_id` and `basin_id`.
+- **Units:** use SI-style units. Convert source units such as Mm³ to m³, since
+  "Mm3" is easily misread as mm³.
+- **Coordinates:** keep them in the geometry, not as `lat`/`long` columns.
+  Monthly series use the first day of the month as `date`.
+- **Provenance:** where it helps, keep the source in a `source` column or in
+  file metadata.
+
+`workflow/0-preprocess/water.smk` follows this layout. Its module docstring and
+`snakemake -c1 preprocess_water` are a good starting point for other sectors.
 
 ## Issues and parcels of work
 
