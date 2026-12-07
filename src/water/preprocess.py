@@ -55,9 +55,9 @@ def dem(source, output):
 
 
 def basins(source, output):
-    """One polygon per main basin, in the national projected CRS."""
-    frame = gpd.read_file(source).to_crs(NATIONAL_CRS).dissolve(by="main_basin").reset_index()
-    frame = frame.rename(columns={"main_basin": "basin_id"})[["basin_id", "geometry"]]
+    """One polygon per lettered river basin (the 25 aggregated basins), in the national projected CRS."""
+    frame = gpd.read_file(source).to_crs(NATIONAL_CRS).dissolve(by="basin").reset_index()
+    frame = frame.rename(columns={"basin": "basin_id"})[["basin_id", "geometry"]]
     frame["area_km2"] = frame.area / 1e6
     frame.to_parquet(output)
 

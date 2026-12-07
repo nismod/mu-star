@@ -90,14 +90,22 @@ def monthly_runoff_depth(archive_path):
     return runoff
 
 
-def _cell_overlap_m2(x, y, native_crs, areas):
+def _cell_overlap_m2(x, y, native_crs, areas, min_coverage=0.99):
+    """Overlap of each grid cell with each area, in m².
+
+    Areas may extend slightly beyond the grid: basin A includes offshore islets
+    north of the SWIO domain. Those parts get no runoff, which is right for
+    islets that do not drain to the mainland rivers. Less than ``min_coverage``
+    is an error.
+    """
     xx, yy = np.meshgrid(x, y)
     dx, dy = abs(np.diff(x).mean()) / 2, abs(np.diff(y).mean()) / 2
     cells = shapely.box(xx.ravel() - dx, yy.ravel() - dy, xx.ravel() + dx, yy.ravel() + dy)
     cells = gpd.GeoSeries(cells, crs=native_crs).to_crs(areas.crs).array
     weights = np.column_stack([shapely.area(shapely.intersection(cells, geom)) for geom in areas.geometry])
-    if not np.allclose(weights.sum(axis=0), areas.area, rtol=1e-3):
-        raise ValueError("SWIO grid does not cover the drainage areas.")
+    coverage = weights.sum(axis=0) / areas.area.to_numpy()
+    if (coverage < min_coverage).any():
+        raise ValueError(f"SWIO grid covers too little of {list(areas.index[coverage < min_coverage])}.")
     return weights
 
 

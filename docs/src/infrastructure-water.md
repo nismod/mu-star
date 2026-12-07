@@ -12,7 +12,7 @@ Later water rules read only these files.
 | `asset/water/potable/treatment-plants.geoparquet` | Water treatment plants with `capacity_m3_per_day` and the zones served | Water Treatment Plant layer |
 | `asset/water/waste/treatment-plants.geoparquet` | Wastewater treatment plants with capacity and discharge | Wastewater Treatment Plant layer |
 | `terrain/lidar-dem-2021-1m.tif` | 1 m LiDAR DEM as a Cloud Optimized GeoTIFF | `Natural/DEM/MNT_2021.tif` |
-| `water/basins.geoparquet` | One polygon per main basin, `basin_id` and `area_km2` | Processed catchment areas |
+| `water/basins.geoparquet` | The 25 lettered river basins, `basin_id` and `area_km2` | `processed_basins/aggregated_basins.gpkg` |
 | `water/hydrology/hdb-gauges.geoparquet` | Gauge points, `station_id` and `reported_catchment_area_km2` | HDB gauge positions |
 | `water/hydrology/hdb-monthly-flows.parquet` | Monthly `volume_m3` and flow statistics by `station_id`, without repeats across books | Hydrology Data Book consolidated flows |
 | `water/hydrology/grdc-monthly-flows.parquet` | Monthly `volume_m3` by `grdc_station_id`, complete months only | GRDC daily discharge |

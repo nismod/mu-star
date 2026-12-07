@@ -64,13 +64,13 @@ rule preprocess_water_assets:
 
 rule preprocess_water_basins:
     """
-    Main river basins, one polygon each.
+    The 25 lettered river basins, one polygon each.
 
     Test with:
     snakemake -c1 data/processed/water/basins.geoparquet
     """
     input:
-        "{data}/incoming/Natural/Catchment Areas/processed_basins/basins.gpkg",
+        "{data}/incoming/Natural/Catchment Areas/processed_basins/aggregated_basins.gpkg",
     output:
         "{data}/processed/water/basins.geoparquet",
     shell:
