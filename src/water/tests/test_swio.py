@@ -86,3 +86,14 @@ def test_crosswalk_matches_nearby_stations_with_the_same_reported_area():
     )
     pairs = crosswalk(hdb, grdc)
     assert pairs.to_dict("records") == [{"grdc_station_id": "1689200", "station_id": "W05", "coordinate_offset_m": 800}]
+
+
+def test_full_years_keep_complete_november_to_october_years():
+    from water.diagnostics import _full_years, _hydrological_year
+
+    months = pd.date_range("2000-11-01", "2002-03-01", freq="MS")
+    table = pd.DataFrame({"swio": 1.0, "observed": 2.0}, index=months)
+    full = _full_years(table)
+    assert full.index.min() == pd.Timestamp("2000-11-01")
+    assert full.index.max() == pd.Timestamp("2001-10-01")
+    assert set(_hydrological_year(full.index)) == {2001}

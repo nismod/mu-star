@@ -90,13 +90,29 @@ independent observations and writes figures and `swio-diagnostics.md`.
   Vacoas and Plaisance GHCN stations, warmest in January against February
   observed (monthly correlation 0.90–0.94). The timestamps are therefore not
   shifted.
-- **Rainfall.** SWIO's rainfall seasonality is wrong over Mauritius. At both
-  stations, SWIO's wettest month is October, while observed rainfall peaks in
-  February–March and is lowest in October. SWIO's annual rainfall is also about
-  55% higher than observed (2,935–3,018 mm against 1,886–1,991 mm).
+- **Rainfall.** SWIO's rainfall seasonality is reversed over Mauritius. Over
+  its full 1991–2024 record, SWIO near the Vacoas and Plaisance stations is
+  wettest in July–October, with a median peak in August. It is driest in
+  March–April. Observed rainfall since the 1950s–60s peaks in February–March
+  and is lowest in October. Over the months both records cover, SWIO's
+  annual rainfall is about 55% higher than observed (2,935–3,018 mm against
+  1,886–1,991 mm).
 - **Streamflow.** SWIO runoff's seasonal cycle is negatively correlated with
   observed flow at 16 of 17 gauges whose drainage areas match. Observed flows
   peak in February–April and are lowest in October–December.
+
+- **Interannual variability.** The mismatch is not caused by a few unusual
+  years or the short overlap. The interquartile ranges of SWIO and observed
+  monthly rainfall barely overlap in February–March and August–October. At
+  16 of 17 HDB gauges, observed flow peaks in January–April in most years
+  (ZA01 in half of them), while
+  SWIO runoff peaks then in at most 5 of 7–11 years. Each year's 12-month
+  cycle is correlated separately; the median is negative at 11 of 17 HDB
+  gauges. SWIO does capture some individual events, such as the very wet
+  January 2018 at both stations. Monthly rainfall anomalies, with each
+  series' own seasonal cycle removed, correlate at 0.18 (Plaisance) and 0.50
+  (Vacoas). Flow anomalies correlate at only -0.02 to 0.31, and annual flow
+  totals at -0.49 to 0.73.
 
 SWIO runoff is therefore not usable for inflows or Pastor VMF as it stands.
 The archive's daily `T2M_MAX` is constant in time and should not be used.
