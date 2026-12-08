@@ -1,6 +1,22 @@
 # This file contains configuration options for mu-star analysis.
 # These values are used by snakemake rules in the `workflow/` directory.
 
+# Optional local catalogue repository root, separate from the local output catalogue.
+# Leave null to use globdata's default S3 catalogue.
+# Can also be overridden for a run with `--config catalogue_source_root=/path/to/catalogue-repo`.
+# catalogue_source_root: "../catalogue/datasets"
+catalogue_source_root: null
+
+paths:
+  # Update these values when the shared data layout is finalised.
+  figures : "figures"
+  osm_extract: "data/incoming/Infrastructure/Road Network/osm-extract/mauritius-260708.osm.pbf"
+
+local_econ:
+  country_code: "MUS"
+  year: 2024
+  rupees_per_usd: 47.12
+
 metadata:
   # TODO: see if these are better in workbook below - or conversely easier to
   # manage and version a bunch of CSV text files than xlsx?
@@ -31,6 +47,9 @@ damage:
   # Fail if an asset type in the data is missing from the damage config, or
   # is vulnerable but missing curves or costs. Otherwise warn, and give NaN.
   strict: true
+
+figures:
+  dpi : 300
 
 sensitivity:
   vars:

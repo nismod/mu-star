@@ -8,17 +8,18 @@ dependencies:
   - python=3.12
   # Build requirements for nismod-snail from git (C++ extension), on any platform
   - cxx-compiler
+  - click
+  - dask
+  - contextily
   - cmake
-  - pip:
-      - -e .[dev]
-      - nismod-snail @ git+https://github.com/nismod/snail@v0.6.0
-      - osmium
+  - git
   - geopandas
   - glpk
   - hatchling
   - highspy
   - jupyter
   - matplotlib
+  - matplotlib_scalebar
   - nbstripout
   - netCDF4
   - networkx
@@ -28,17 +29,22 @@ dependencies:
   - osmnx>=2
   - pandas>=2,<3
   - pdoc
+  - pip:
+      - -e .[dev]
+      - nismod-snail @ git+https://github.com/nismod/snail@v0.6.0
+      - osmium
+      - matplotlib_map_utils
   - plotly>=6
   - pre-commit
   # pyarrow 26 requires numpy>=2; 19-25 work with numpy 1.26
   - pyarrow<26
-  - click
-  - dask
+  - reverse_geocoder
   - rioxarray
   - pypsa>=0.30,<0.31
   - pytest
   - pywr
   - scipy
+  - seaborn
   - shapely
   - bioconda::snakemake
   - terracotta==0.9.1

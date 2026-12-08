@@ -12,6 +12,11 @@ tmp.*
 # Local reference symlink to the sibling repo (not committed)
 /pypsa-earth-mauritius-kestrel
 
+# notebooks
+notebooks/
+
+documents/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -64,7 +69,12 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 cover/
+cache/
+logs/
+figures/
 
+
+.DS_Store
 # Jupyter Notebook
 .ipynb_checkpoints
 

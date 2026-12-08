@@ -9,6 +9,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Add global-econ-model deploy key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.READ_ECON_MODEL_PACKAGE }}
+
+      - name: Install global-econ-model
+        run: pip install "git+ssh://git@github.com/nismod/global-econ-model.git"
+
       - name: Install Python environment
         uses: mamba-org/setup-micromamba@v1
         with:
