@@ -34,11 +34,10 @@ dependencies = [
     "networkx",
     # Monte Carlo direct damages are not yet released, install from the tag
     "nismod-snail @ git+https://github.com/nismod/snail@v0.6.0",
-    "numpy>=1.26,<2",
+    "numpy",
     "openpyxl",
     "pandas>=2,<3",
-    # pyarrow 26 requires numpy>=2 (import fails); 19-25 work with numpy 1.26
-    "pyarrow<26",
+    "pyarrow",
     "pypsa>=0.30,<0.31",
     "pywr",
     "pyyaml",
@@ -81,10 +80,10 @@ highspy = "*"
 matplotlib = "*"
 netcdf4 = "*"
 networkx = "*"
-numpy = ">=1.26,<2"
+numpy = "*"
 openpyxl = "*"
 pandas = ">=2,<3"
-pyarrow = "<26"
+pyarrow = "*"
 pyproj = "*"
 pypsa = ">=0.30,<0.31"
 pyyaml = "*"
