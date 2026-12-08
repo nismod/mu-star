@@ -15,6 +15,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pywr.domains.river  # noqa: F401
+import rasterio.features
 import yaml
 from pywr.model import Model
 from pywr.recorders import NumpyArrayNodeRecorder, NumpyArrayStorageRecorder
@@ -25,6 +26,7 @@ INPUT_TABLES = [
     "environmental-flow.parquet",
     "demand-monthly.parquet",
     "storage-observed.parquet",
+    "non-potable-demand-monthly.parquet",
 ]
 
 
@@ -45,6 +47,46 @@ def effective_area_km2(dam, depth_m):
     if "feeder_inflow_mm3_per_year" in dam:
         area += dam["feeder_inflow_mm3_per_year"] / depth_m
     return float(area)
+
+
+def land_share_by_basin(land_cover, land_class, basins, resolution_m=50):
+    """Share of one land cover class's area falling in each basin, from a raster count at ``resolution_m``."""
+    west, south, east, north = basins.total_bounds
+    width, height = int(np.ceil((east - west) / resolution_m)), int(np.ceil((north - south) / resolution_m))
+    transform = rasterio.transform.from_origin(west, north, resolution_m, resolution_m)
+    labels = rasterio.features.rasterize(
+        ((geometry, i + 1) for i, geometry in enumerate(basins.geometry)), (height, width), transform=transform
+    )
+    geometry = land_cover.loc[land_cover.land_cover.eq(land_class)].to_crs(basins.crs).geometry
+    mask = rasterio.features.rasterize(((g, 1) for g in geometry), (height, width), transform=transform)
+    counts = np.bincount(labels[mask == 1], minlength=len(basins) + 1)[1:]
+    return pd.Series(counts / counts.sum(), index=basins.index)
+
+
+def non_potable_demand(settings, use_by_source, land_share, dates):
+    """Monthly non-potable (agricultural and industrial) demand in m³ for each demand node.
+
+    Annual Digest volumes by source are spread evenly over the days of each year. Reservoir
+    volumes are shared between the listed reservoirs by their non-potable yields; river
+    volumes between zones by the agricultural land in each zone's basins.
+    """
+    annual = use_by_source.loc[use_by_source.use.isin(settings["uses"])].groupby(["year", "source"]).volume_mm3.sum()
+    annual = annual.unstack("source") * 1e6
+    years = dates.year
+    fraction_of_year = dates.days_in_month / np.where(dates.is_leap_year, 366, 365)
+    reservoir_total = annual.reservoirs.loc[years].to_numpy() * fraction_of_year
+    river_total = annual.river_offtakes.loc[years].to_numpy() * fraction_of_year
+    yields = {name: r["yield_mm3_per_year"] for name, r in settings["reservoirs"].items()}
+    columns, demands = {}, {}
+    for name, value in yields.items():
+        key = f"reservoir_{name}"
+        columns[key] = reservoir_total * value / sum(yields.values())
+        demands[key] = {"zone": settings["reservoirs"][name]["zone"], "sources": [name], "kind": "reservoir"}
+    for zone, basins_used in settings["basins"].items():
+        key = f"rivers_{zone}"
+        columns[key] = river_total * land_share.loc[basins_used].sum()
+        demands[key] = {"zone": zone, "sources": [f"river_{b}" for b in basins_used], "kind": "rivers"}
+    return pd.DataFrame(columns, index=dates), demands
 
 
 def build(data, output, settings_path):
@@ -77,8 +119,13 @@ def build(data, output, settings_path):
     plants = gpd.read_parquet(paths["treatment_plants"]).set_index("name")
     plant_positions = _lonlat(plants)
     for plant in network["plants"].values():
-        plant["max_flow_m3d"] = float(plants.at[plant["register_name"], "capacity_m3_per_day"])
-        plant["position"] = plant_positions[plant["register_name"]]
+        # [D15] A configured capacity (with its source) replaces the register's.
+        if "capacity_m3_per_day" in plant:
+            plant["max_flow_m3d"] = float(plant["capacity_m3_per_day"])
+        else:
+            plant["max_flow_m3d"] = float(plants.at[plant["register_name"], "capacity_m3_per_day"])
+            plant["capacity_source"] = "Treatment plant register"
+        plant.setdefault("position", plant_positions.get(plant.get("register_name")))
     for transfer in network["transfers"].values():
         transfer["max_flow_m3d"] = transfer["capacity_m3s"] * 86400
 
@@ -92,6 +139,15 @@ def build(data, output, settings_path):
         },
         names=["zone", "date"],
     ).rename(columns={"surface_water_m3": "surface_m3"})
+    land_share = land_share_by_basin(
+        gpd.read_parquet(paths["land_cover"]),
+        network["non_potable"]["agricultural_land_class"],
+        basins,
+    )
+    network["non_potable"]["agricultural_land_share"] = land_share.round(4).to_dict()
+    non_potable, network["non_potable_demands"] = non_potable_demand(
+        network["non_potable"], pd.read_parquet(paths["water_use"]), land_share, dates
+    )
     storage = observed[[dam["level_series_name"] for dam in network["reservoirs"].values()]]
     storage.columns = list(network["reservoirs"])
 
@@ -100,10 +156,11 @@ def build(data, output, settings_path):
     vmf.to_parquet(output / "environmental-flow.parquet")
     demand.reset_index().to_parquet(output / "demand-monthly.parquet")
     storage.loc[opening : dates[-1]].to_parquet(output / "storage-observed.parquet")
+    non_potable.to_parquet(output / "non-potable-demand-monthly.parquet")
     (output / "network.json").write_text(json.dumps(network, indent=2) + "\n")
 
 
-def run_case(network, inflow, demand, targets, costs, failed_asset=None, outage_month=None):
+def run_case(network, inflow, demand, targets, costs, failed_asset=None, outage_month=None, non_potable=None):
     """Solve one monthly replay. Returns one row per month, with volumes in m³ and storage at month end."""
     costs = {name: float(value) for name, value in costs.items()}
     dates = inflow.index
@@ -153,15 +210,18 @@ def run_case(network, inflow, demand, targets, costs, failed_asset=None, outage_
                 name,
                 "storage",
                 max_volume=dam["max_volume_m3"],
+                min_volume=min(network["reservoir_minimum_fraction"] * dam["max_volume_m3"], dam["initial_volume_m3"]),
                 initial_volume=dam["initial_volume_m3"],
                 cost=f"cost_{name}",
             )
-            # Above the reserve, storage is worth less than supply; below it, more.
+            # Storage value by tier: above the non-potable cutoff it is worth less than any supply;
+            # between the cutoff and the reserve, less than potable but more than non-potable supply;
+            # below the reserve, more than any supply.
             parameters[f"cost_{name}"] = {
                 "type": "controlcurve",
                 "storage_node": name,
-                "control_curves": [network["reservoir_reserve_fraction"]],
-                "values": [costs["reservoir"], costs["reservoir_reserve"]],
+                "control_curves": [network["non_potable_cutoff_fraction"], network["reservoir_reserve_fraction"]],
+                "values": [costs["reservoir"], costs["reservoir_potable_only"], costs["reservoir_reserve"]],
             }
             intake = node(f"intake_{name}", "link", max_flow=gate(f"intake_gate_{name}", unlimited, name))
             release = node(f"release_{name}", "link", max_flow=gate(f"release_gate_{name}", unlimited, name))
@@ -182,6 +242,8 @@ def run_case(network, inflow, demand, targets, costs, failed_asset=None, outage_
         capacity = gate(f"transfer_gate_{name}", transfer["max_flow_m3d"], name)
         link = node(name, "link", max_flow=capacity, cost=costs["interbasin_transfer"])
         edge(f"release_{transfer['from']}", link)
+        for basin in transfer.get("river_intakes", []):
+            edge(f"river_{basin}", link)
         edge(link, f"intake_{transfer['to']}")
         flows[f"transfer_{name}_m3"] = link
 
@@ -209,8 +271,17 @@ def run_case(network, inflow, demand, targets, costs, failed_asset=None, outage_
             edge(supply, f"zone_{zone}")
             flows[f"supply_{name}_{zone}_m3"] = supply
 
+    # Non-potable demand ranks below potable supply but above storage held above the reserve.
+    non_potable_demands = network.get("non_potable_demands", {}) if non_potable is not None else {}
+    for key, settings in non_potable_demands.items():
+        rate = series(f"np_demand_{key}", non_potable[key].loc[dates].to_numpy() / days)
+        out = node(f"np_{key}", "output", max_flow=rate, cost=costs["demand_non_potable"])
+        for source in settings["sources"]:
+            edge(f"release_{source}" if source in reservoirs else source, out)
+        flows[f"np_delivered_{key}_m3"] = out
+
     schema = {
-        "metadata": {"title": "Mauritius potable water supply", "minimum_version": "1.0"},
+        "metadata": {"title": "Mauritius water supply", "minimum_version": "1.0"},
         "timestepper": {"start": dates[0].date().isoformat(), "end": dates[-1].date().isoformat(), "timestep": "M"},
         "solver": {"name": "glpk"},
         "nodes": nodes,
@@ -234,6 +305,13 @@ def run_case(network, inflow, demand, targets, costs, failed_asset=None, outage_
         monthly[f"borehole_{zone}_m3"] = demand.borehole_m3.xs(zone, level="zone").loc[dates]
         monthly[f"unserved_{zone}_m3"] = (monthly[f"demand_{zone}_m3"] - monthly[f"delivered_{zone}_m3"]).clip(lower=0)
     monthly["unserved_m3"] = monthly[[f"unserved_{zone}_m3" for zone in zones]].sum(axis=1)
+    for key in non_potable_demands:
+        monthly[f"np_demand_{key}_m3"] = non_potable[key].loc[dates]
+        monthly[f"np_unserved_{key}_m3"] = (monthly[f"np_demand_{key}_m3"] - monthly[f"np_delivered_{key}_m3"]).clip(
+            lower=0
+        )
+    np_delivered = [f"np_delivered_{key}_m3" for key in non_potable_demands]
+    monthly["np_unserved_m3"] = monthly[[f"np_unserved_{key}_m3" for key in non_potable_demands]].sum(axis=1)
     end_storage = monthly[list(states)].sum(axis=1)
     initial = sum(dam["initial_volume_m3"] for dam in reservoirs.values())
     storage_change = end_storage.diff().fillna(end_storage.iloc[0] - initial)
@@ -241,6 +319,7 @@ def run_case(network, inflow, demand, targets, costs, failed_asset=None, outage_
         inflow.sum(axis=1)
         + monthly[[f"borehole_{zone}_m3" for zone in zones]].sum(axis=1)
         - monthly[[f"delivered_{zone}_m3" for zone in zones]].sum(axis=1)
+        - monthly[np_delivered].sum(axis=1)
         - monthly[[f"outflow_{basin}_m3" for basin in inflow]].sum(axis=1)
         - storage_change
     )
@@ -265,13 +344,16 @@ def run(inputs, output, costs_path):
     targets = vmf.loc[inflow.index.month].set_axis(inflow.index)
     # [D8] Each asset is isolated in the month of lowest runoff over the basins that supply the system.
     outage_month = inflow[_supplying_basins(network)].sum(axis=1).idxmin()
+    non_potable = pd.read_parquet(inputs / "non-potable-demand-monthly.parquet")
 
-    baseline = run_case(network, inflow, demand, targets, costs)
+    baseline = run_case(network, inflow, demand, targets, costs, non_potable=non_potable)
     cases = [None, *network["plants"], *network["reservoirs"], *network["transfers"]]
     zones = list(network["zones"])
     summaries = []
     for failed in cases:
-        monthly = run_case(network, inflow, demand, targets, costs, failed, outage_month) if failed else baseline
+        monthly = (
+            run_case(network, inflow, demand, targets, costs, failed, outage_month, non_potable) if failed else baseline
+        )
         scenario = failed or "baseline"
         (output / scenario).mkdir(parents=True, exist_ok=True)
         monthly.to_parquet(output / scenario / "monthly.parquet")
@@ -287,15 +369,18 @@ def run(inputs, output, costs_path):
             ),
             "additional_unserved_m3": round(monthly.unserved_m3.sum() - baseline.unserved_m3.sum(), 3),
         }
+        row["additional_non_potable_unserved_m3"] = round(
+            monthly.np_unserved_m3.sum() - baseline.np_unserved_m3.sum(), 3
+        )
         for zone in zones:
             row[f"additional_unserved_{zone}_m3"] = round(
                 monthly[f"unserved_{zone}_m3"].sum() - baseline[f"unserved_{zone}_m3"].sum(), 3
             )
         row["max_abs_balance_residual_m3"] = monthly.balance_residual_m3.abs().max()
         summaries.append(row)
-    pd.DataFrame(summaries).sort_values("additional_unserved_m3", ascending=False, kind="stable").to_csv(
-        output / "outages.csv", index=False
-    )
+    pd.DataFrame(summaries).sort_values(
+        ["outage_month_additional_unserved_m3", "additional_unserved_m3"], ascending=False, kind="stable"
+    ).to_csv(output / "outages.csv", index=False)
 
     observed = pd.read_parquet(inputs / "storage-observed.parquet")
     rows = []

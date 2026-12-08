@@ -5,3 +5,5 @@ reservoir,-5
 interbasin_transfer,1
 unlisted_intake,2
 reservoir_reserve,-60
+demand_non_potable,-20
+reservoir_potable_only,-30

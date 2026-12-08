@@ -23,6 +23,8 @@ Later water rules read only these files.
 | `water/hydrology/swio-climate-monthly.nc` | Monthly rainfall (mm, two methods) and mean 2 m air temperature on the SWIO grid | Tang et al. SWIO archive |
 | `water/supply/supply-zone-production-monthly.parquet` | Monthly surface and borehole production (m³) by `supply_zone` | Water Statistics Digest 2024, Table 40 |
 | `water/supply/reservoir-levels-monthly.parquet` | Monthly mean, minimum and maximum level (% of capacity) by reservoir | Water Statistics Digest 2024, Table 39 |
+| `water/supply/water-use-by-source-annual.parquet` | Annual use (Mm³) by sector (domestic, industrial, agricultural, hydropower) and source (river offtakes, reservoirs, groundwater, treated wastewater) | Water Statistics Digest 2024, Table 33 |
+| `land/land-cover-2024.geoparquet` | 2024 land cover, one multipolygon per class (class labels as in the source; see island model decision D14) | `Natural/LULC/MergedMU2024.shp` |
 
 ## Catchment inflow method
 
@@ -191,21 +193,25 @@ following month.
 allocation for the whole island. It runs from February 2020 to December 2024
 with SWIO inflows for all 25 basins. Settings are in
 [the island configuration](../../config/water/island.yaml). Choices the data
-do not settle are listed for review in
-[Island model decisions](water/island-model-decisions.md).
+do not settle, and proposed plant capacity revisions, are listed for review
+in [Island model decisions](water/island-model-decisions.md).
 
 The network has:
 
-- six reservoirs with Digest levels that feed treatment plants (Mare aux
-  Vacoas, Mare Longue, Piton du Milieu, Midlands, La Nicoliere, Bagatelle);
-- seven treatment plants from the asset register, with their capacities;
-- the La Nicoliere feeder canal from Midlands;
-- six supply zones, whose demand is the zone production recorded in the
-  Digest.
+- seven reservoirs with Digest levels (Mare aux Vacoas, Mare Longue, Piton
+  du Milieu, Midlands, La Nicoliere, Bagatelle, La Ferme);
+- eight treatment plants;
+- the La Nicoliere feeder canal, fed by Midlands and the Grand River South
+  East;
+- six supply zones.
 
-Each zone may also draw from nearby basin rivers, standing in for intakes
-the register does not name. Pastor VMF targets at every basin outlet take
-priority over supply.
+Potable demand is each zone's production recorded in the Digest. Each zone
+may also draw potable water from nearby basin rivers, standing in for
+intakes the register does not name. Non-potable (agricultural and
+industrial) demand comes from Digest Table 33. It is drawn from La
+Nicoliere and La Ferme and from each zone's basin rivers. Pastor VMF targets
+at every basin outlet take priority over all supply, and potable supply
+over non-potable.
 
 Inputs go to `data/results/water/island/inputs/` and model outputs to
 `data/results/water/island/outputs/`. The outputs are one `monthly.parquet`
@@ -215,14 +221,20 @@ per case, `outages.csv` and `storage-validation.csv`. The report in
 - a system diagram;
 - reservoir storage against observed levels;
 - treatment plant and transfer flows against capacity;
-- supply to each zone by source;
+- potable and non-potable supply to each zone by source;
 - basin outlet flows against environmental flow targets;
+- annual use by source against Digest Table 33;
 - the outage ranking.
 
-In the baseline, 5.8% of demand is unserved, in 30 of 59 months, mostly in
-North and Port Louis. Modelled storage tracks observed levels poorly
-(monthly correlation −0.07 to 0.51), as expected from SWIO's seasonal
-timing. The one-month outages that leave the most demand unserved are La
-Marie WTP, then La Nicoliere (reservoir or plant), then Bagatelle. Treat
-these as tests of the model's structure, not estimates of risk.
+In the baseline, 5.6% of potable demand is unserved, mostly in North
+(12.8%), where La Nicoliere WTP is at capacity in most months. Compared
+with Digest Table 33 for 2021–2024, the model:
 
+- draws 27% too little potable water from reservoirs;
+- draws 26% too much from rivers;
+- meets 89% of the recorded non-potable use from reservoirs;
+- meets 65% of the recorded non-potable use from rivers.
+
+Modelled storage tracks observed levels poorly (monthly correlation −0.04
+to 0.47), as expected from SWIO's seasonal timing. Treat outage results as
+tests of the model's structure, not estimates of risk.

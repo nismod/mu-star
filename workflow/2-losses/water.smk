@@ -247,10 +247,14 @@ rule report_island_water:
     input:
         outputs="{data}/results/water/island/outputs",
         basins="{data}/processed/water/basins.geoparquet",
+        water_use="{data}/processed/water/supply/water-use-by-source-annual.parquet",
         code=["src/water/island_report.py", "src/water/diagnostics.py"],
     output:
         directory("{data}/results/water/island/report"),
     params:
         inputs="{data}/results/water/island/inputs",
     shell:
-        "python -m water.island_report {params.inputs:q} {input.outputs:q} {input.basins:q} {output:q}"
+        """
+        python -m water.island_report {params.inputs:q} {input.outputs:q} {input.basins:q} \
+            {input.water_use:q} {output:q}
+        """
