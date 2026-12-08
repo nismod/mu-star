@@ -188,3 +188,69 @@ rule build_water_inflows:
         python -m water.inflows {input.swio_runoff:q} {input.basins:q} {input.reservoirs:q} \
             {input.levels:q} {params.output:q}
         """
+
+
+ISLAND_CONFIG = "config/water/island.yaml"
+ISLAND_SETTINGS = yaml.safe_load(Path(ISLAND_CONFIG).read_text())
+# Must match water.island.INPUT_TABLES.
+ISLAND_INPUTS = [
+    "network.json",
+    "inflow-monthly.parquet",
+    "environmental-flow.parquet",
+    "demand-monthly.parquet",
+    "storage-observed.parquet",
+]
+
+
+rule water_island:
+    """
+    Convenience target: build, run and report the island-wide water supply model.
+
+    Test with:
+    snakemake -c1 water_island
+    """
+    input:
+        f"{config.get('data_root', 'data')}/results/water/island/report",
+
+
+rule build_island_water:
+    input:
+        settings=ISLAND_CONFIG,
+        code=["src/water/island.py"],
+        sources=[f"{{data}}/{path}" for path in ISLAND_SETTINGS["sources"].values()],
+    output:
+        expand("{{data}}/results/water/island/inputs/{table}", table=ISLAND_INPUTS),
+    params:
+        inputs="{data}/results/water/island/inputs",
+    shell:
+        "python -m water.island build {wildcards.data:q} {params.inputs:q} {input.settings:q}"
+
+
+rule run_island_water:
+    input:
+        tables=expand("{{data}}/results/water/island/inputs/{table}", table=ISLAND_INPUTS),
+        costs="config/water/costs.csv",
+        code=["src/water/island.py"],
+    output:
+        directory("{data}/results/water/island/outputs"),
+    params:
+        inputs="{data}/results/water/island/inputs",
+    shell:
+        "python -m water.island run {params.inputs:q} {output:q} {input.costs:q}"
+
+
+rule report_island_water:
+    """
+    System diagram, monthly variables at each location and the outage ranking.
+    Writes figures and island-water.md.
+    """
+    input:
+        outputs="{data}/results/water/island/outputs",
+        basins="{data}/processed/water/basins.geoparquet",
+        code=["src/water/island_report.py", "src/water/diagnostics.py"],
+    output:
+        directory("{data}/results/water/island/report"),
+    params:
+        inputs="{data}/results/water/island/inputs",
+    shell:
+        "python -m water.island_report {params.inputs:q} {input.outputs:q} {input.basins:q} {output:q}"

@@ -184,3 +184,45 @@ year with each plant or reservoir isolated for the month of lowest combined
 source runoff. Isolated reservoirs retain their contents. New local runoff
 bypasses them to the downstream reach, and storage returns to service the
 following month.
+
+## Island water supply model
+
+`snakemake --cores 1 water_island` builds, runs and reports a monthly Pywr
+allocation for the whole island. It runs from February 2020 to December 2024
+with SWIO inflows for all 25 basins. Settings are in
+[the island configuration](../../config/water/island.yaml). Choices the data
+do not settle are listed for review in
+[Island model decisions](water/island-model-decisions.md).
+
+The network has:
+
+- six reservoirs with Digest levels that feed treatment plants (Mare aux
+  Vacoas, Mare Longue, Piton du Milieu, Midlands, La Nicoliere, Bagatelle);
+- seven treatment plants from the asset register, with their capacities;
+- the La Nicoliere feeder canal from Midlands;
+- six supply zones, whose demand is the zone production recorded in the
+  Digest.
+
+Each zone may also draw from nearby basin rivers, standing in for intakes
+the register does not name. Pastor VMF targets at every basin outlet take
+priority over supply.
+
+Inputs go to `data/results/water/island/inputs/` and model outputs to
+`data/results/water/island/outputs/`. The outputs are one `monthly.parquet`
+per case, `outages.csv` and `storage-validation.csv`. The report in
+`data/results/water/island/report/` holds `island-water.md` and these figures:
+
+- a system diagram;
+- reservoir storage against observed levels;
+- treatment plant and transfer flows against capacity;
+- supply to each zone by source;
+- basin outlet flows against environmental flow targets;
+- the outage ranking.
+
+In the baseline, 5.8% of demand is unserved, in 30 of 59 months, mostly in
+North and Port Louis. Modelled storage tracks observed levels poorly
+(monthly correlation −0.07 to 0.51), as expected from SWIO's seasonal
+timing. The one-month outages that leave the most demand unserved are La
+Marie WTP, then La Nicoliere (reservoir or plant), then Bagatelle. Treat
+these as tests of the model's structure, not estimates of risk.
+

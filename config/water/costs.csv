@@ -3,3 +3,5 @@ environmental_mrf,-100
 demand_municipal,-50
 reservoir,-5
 interbasin_transfer,1
+unlisted_intake,2
+reservoir_reserve,-60
