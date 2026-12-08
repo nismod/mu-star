@@ -26,10 +26,13 @@ Later water rules read only these files.
 
 ## Catchment inflow method
 
-The Port Louis pilot uses SWIO runoff from the Tang et al. ERA5-driven WRF grid.
-This source was proposed for all 25 basins, but its seasonal cycle does not
-match observations over Mauritius. See [SWIO diagnostics](#swio-diagnostics).
-Preprocessing sums the
+Inflows for all 25 basins and the Port Louis pilot use SWIO runoff from the
+Tang et al. ERA5-driven WRF grid. Its seasonal cycle does not match
+observations over Mauritius (see [SWIO diagnostics](#swio-diagnostics)).
+It is used anyway because it is the only long, consistent, island-wide
+series: 1991–2024 at about 1 km, where rainfall and flow records are sparse
+and broken. This makes it suitable for testing the water resources model. It
+is not a reliable estimate of when water is available. Preprocessing sums the
 three-hourly runoff samples to monthly depths for each grid cell. Analysis then
 weights each cell by its overlap with the drainage area. The
 [WRF v4.2.1 CLM driver](https://github.com/wrf-model/WRF/blob/v4.2.1/phys/module_sf_clm.F)
@@ -114,8 +117,27 @@ independent observations and writes figures and `swio-diagnostics.md`.
   (Vacoas). Flow anomalies correlate at only -0.02 to 0.31, and annual flow
   totals at -0.49 to 0.73.
 
-SWIO runoff is therefore not usable for inflows or Pastor VMF as it stands.
-The archive's daily `T2M_MAX` is constant in time and should not be used.
+Results that depend on the timing of inflows, such as the month of lowest
+runoff or seasonal Pastor VMF targets, carry this seasonal error. The
+archive's daily `T2M_MAX` is constant in time and should not be used.
+
+### Island-wide inputs
+
+`snakemake --cores 1 data/results/water/inflows/basin-runoff-monthly.parquet`
+writes three tables to `data/results/water/inflows/`:
+
+| Results file | Contents |
+|---|---|
+| `basin-runoff-monthly.parquet` | Monthly SWIO surface, subsurface and total runoff volume (m³) for each of the 25 basins, January 1991 to December 2024 |
+| `basin-environmental-flow.parquet` | Pastor VMF target (m³/day) by basin and calendar month, with the mean flow, flow regime and fraction, from complete years 1991–2024 |
+| `reservoir-storage-observed-monthly.parquet` | Monthly mean, minimum and maximum storage (m³) and basin for the seven Digest reservoirs |
+
+Surface runoff (`SFROFF`) makes up almost all SWIO runoff over Mauritius.
+Subsurface runoff is less than 1% of the total. Reservoirs are assigned to
+basins by location, because the register's basin field is sometimes
+ambiguous. For example, Midlands is recorded as "A or Z" but lies in basin E,
+and Mare aux Vacoas as "S/J" but lies in J. The pilot's basins A, E and W
+reproduce these totals exactly.
 
 A representative unregulated gauge can provide a direct inflow series if
 needed. For an ungauged site requiring an observational estimate, select a

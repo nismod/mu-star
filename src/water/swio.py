@@ -231,9 +231,12 @@ def _cell_overlap_m2(x, y, native_crs, areas, min_coverage=0.99):
     return weights
 
 
-def monthly_volumes(runoff, areas):
-    """Integrate monthly runoff depths over drainage areas to volumes in m³, one column per area."""
-    depth = sum(runoff[name] for name in RUNOFF_VARIABLES.values()).transpose("time", "y", "x").to_numpy()
+def monthly_volumes(runoff, areas, variables=tuple(RUNOFF_VARIABLES.values())):
+    """Integrate monthly runoff depths over drainage areas to volumes in m³, one column per area.
+
+    By default this is total runoff, surface plus subsurface; pass ``variables`` to integrate a subset.
+    """
+    depth = sum(runoff[name] for name in variables).transpose("time", "y", "x").to_numpy()
     weights = _cell_overlap_m2(runoff.x.to_numpy(), runoff.y.to_numpy(), runoff.spatial_ref.attrs["crs_wkt"], areas)
     active = weights.any(axis=1)
     depth = depth.reshape(len(runoff.time), -1)[:, active]

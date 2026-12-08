@@ -156,3 +156,35 @@ rule report_gauge_review:
             --grdc-catchments {input.grdc_catchments:q} --hdb-gauges {input.hdb_gauges:q} \
             --grdc-stations {input.grdc_stations:q}
         """
+
+
+WATER_INFLOW_TABLES = [
+    "basin-runoff-monthly.parquet",
+    "basin-environmental-flow.parquet",
+    "reservoir-storage-observed-monthly.parquet",
+]
+
+
+rule build_water_inflows:
+    """
+    Monthly SWIO runoff and Pastor VMF targets for all 25 river basins, and
+    observed storage for the reservoirs with Water Statistics Digest levels.
+
+    Test with:
+    snakemake -c1 data/results/water/inflows/basin-runoff-monthly.parquet
+    """
+    input:
+        swio_runoff="{data}/processed/water/hydrology/swio-runoff-monthly.nc",
+        basins="{data}/processed/water/basins.geoparquet",
+        reservoirs="{data}/processed/asset/water/potable/reservoirs.geoparquet",
+        levels="{data}/processed/water/supply/reservoir-levels-monthly.parquet",
+        code=["src/water/inflows.py", "src/water/swio.py", "src/water/pilot.py"],
+    output:
+        expand("{{data}}/results/water/inflows/{table}", table=WATER_INFLOW_TABLES),
+    params:
+        output="{data}/results/water/inflows",
+    shell:
+        """
+        python -m water.inflows {input.swio_runoff:q} {input.basins:q} {input.reservoirs:q} \
+            {input.levels:q} {params.output:q}
+        """
