@@ -30,7 +30,7 @@ dependencies = [
     "rioxarray",
     "xarray",
     "scalenav @ git+https://github.com/nismod/scale-nav.git",
-    "globdata @ git+https://github.com/nismod/global-econ-model.git",
+    "globdata @ git+ssh://git@github.com/nismod/global-econ-model.git",
     "duckdb==1.3.2",
     "sqlglot==27.20.0",
     "ibis-framework[duckdb,geospatial]==12.0.0",
