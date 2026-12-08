@@ -114,3 +114,27 @@ def test_grdc_stations_read_from_file_headers(tmp_path):
     assert station.river == "River Cascade"
     assert station.reported_catchment_area_km2 == 20.65
     assert station.geometry.x == pytest.approx(551278, abs=1)
+
+
+def test_water_use_by_source_reads_digest_table_33(tmp_path):
+    import openpyxl
+
+    from water.preprocess import water_use_by_source
+
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.title = "Table 33-34"
+    sheet.append(["Back to Table of Contents"])
+    sheet.append(["Table 33 - Water utilisation by source"])
+    sheet.append([None, None, None, None, 2023, None, None, None, None, 2024])
+    sheet.append(["   Utilisation", None, None, None, "Source of water"])
+    sheet.append([None, "Domestic, Industrial & tourism 1", None, None, 60, 110, 143, "-", 313, 66, 112, 154, "-", 332])
+    sheet.append([None, "Agricultural 2", None, None, 232, 58, 5, 0.8, 296, 223, 51, 5, 0.8, 280])
+    sheet.append(["Table 34 - Gross storage capacity"])
+    sheet.append([None, "Agricultural 2", None, None, 999, 999, 999, 999, 999])
+    book.save(tmp_path / "digest.xlsx")
+    water_use_by_source(tmp_path / "digest.xlsx", tmp_path / "use.parquet")
+    table = pd.read_parquet(tmp_path / "use.parquet").set_index(["year", "use", "source"]).volume_mm3
+    assert table[(2024, "agricultural", "reservoirs")] == 51
+    assert table[(2023, "domestic_industrial_tourism", "treated_wastewater")] == 0
+    assert len(table) == 16

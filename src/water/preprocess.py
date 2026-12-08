@@ -247,6 +247,43 @@ def reservoir_levels(source, output):
     ).to_parquet(output, index=False)
 
 
+def water_use_by_source(source, output):
+    """Annual water use by sector and source in Mm3, from Water Statistics Digest Table 33."""
+    rows = _sheet(source, "Table 33-34")
+    uses = {
+        "Domestic, Industrial & tourism": "domestic_industrial_tourism",
+        "Industrial": "industrial",
+        "Agricultural": "agricultural",
+        "Hydropower": "hydropower",
+    }
+    sources = ["river_offtakes", "reservoirs", "groundwater", "treated_wastewater"]
+    records, years = [], {}
+    for row in rows:
+        row = (*row, None, None)
+        if (_clean_text(row[0]) or "").startswith("Table 34"):
+            break
+        found = {i: v for i, v in enumerate(row) if isinstance(v, int) and 2000 < v < 2100}
+        if found and len(found) == sum(v is not None and v != "" for v in row):
+            years = found
+            continue
+        label = re.sub(r"\s*\d$", "", _clean_text(row[1]) or "")
+        if label in uses:
+            for i, year in years.items():
+                for offset, name in enumerate(sources):
+                    value = row[i + offset]
+                    volume = 0.0 if value in ("-", None) else float(value)
+                    records.append((year, uses[label], name, volume))
+    table = pd.DataFrame(records, columns=["year", "use", "source", "volume_mm3"])
+    table.assign(source_table="Water Statistics Digest 2024, Table 33").to_parquet(output, index=False)
+
+
+def land_cover(source, output):
+    """Land cover classes for 2024 (MergedMU2024), one multipolygon per class, in the national CRS."""
+    frame = gpd.read_file(source).to_crs(NATIONAL_CRS).rename(columns={"Field": "land_cover"})
+    frame["land_cover"] = frame.land_cover.str.lower().str.replace(" ", "_")
+    frame[["land_cover", "geometry"]].to_parquet(output)
+
+
 def water_assets(reservoirs, treatment_plants, wastewater_plants, outputs):
     """Water supply and wastewater asset layers with clear attribute names and asset identifiers."""
     layers = {
@@ -305,6 +342,8 @@ COMMANDS = {
     "swio-climate": swio_climate,
     "supply-zone-production": supply_zone_production,
     "reservoir-levels": reservoir_levels,
+    "water-use-by-source": water_use_by_source,
+    "land-cover": land_cover,
 }
 
 

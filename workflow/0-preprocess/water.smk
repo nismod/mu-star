@@ -27,6 +27,8 @@ WATER_PREPROCESSED = [
     "water/hydrology/swio-climate-monthly.nc",
     "water/supply/supply-zone-production-monthly.parquet",
     "water/supply/reservoir-levels-monthly.parquet",
+    "water/supply/water-use-by-source-annual.parquet",
+    "land/land-cover-2024.geoparquet",
 ]
 WATER_DIGEST = "{data}/incoming/Infrastructure/Water Demand/Digest_EnergyWater_Yr24_121125.xlsx"
 
@@ -220,3 +222,36 @@ rule preprocess_reservoir_levels:
         "{data}/processed/water/supply/reservoir-levels-monthly.parquet",
     shell:
         "python -m water.preprocess reservoir-levels {input:q} {output:q}"
+
+
+rule preprocess_water_use_by_source:
+    """
+    Annual water use by sector (domestic, industrial, agricultural, hydropower) and
+    source (river offtakes, reservoirs, groundwater, treated wastewater), Water
+    Statistics Digest Table 33.
+
+    Test with:
+    snakemake -c1 data/processed/water/supply/water-use-by-source-annual.parquet
+    """
+    input:
+        WATER_DIGEST,
+    output:
+        "{data}/processed/water/supply/water-use-by-source-annual.parquet",
+    shell:
+        "python -m water.preprocess water-use-by-source {input:q} {output:q}"
+
+
+rule preprocess_land_cover:
+    """
+    2024 land cover classes (cropland, tree, grassland, built up, water body, open
+    land), used to share agricultural water use between basins.
+
+    Test with:
+    snakemake -c1 data/processed/land/land-cover-2024.geoparquet
+    """
+    input:
+        "{data}/incoming/Natural/LULC/MergedMU2024.shp",
+    output:
+        "{data}/processed/land/land-cover-2024.geoparquet",
+    shell:
+        "python -m water.preprocess land-cover {input:q} {output:q}"
