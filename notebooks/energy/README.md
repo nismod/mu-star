@@ -15,12 +15,12 @@ Three notebooks for checking the energy model while working on `src/energy/`:
   without supply, then the unmet demand when each distribution line fails. It
   reads the tables of `build_energy_criticality` and builds nothing.
 
-After editing `src/energy/`, rebuild with `snakemake -c1 build_energy_networks`
-(or set `RUN_BUILD = True` in `01_networks.ipynb`) and rerun `01_networks.ipynb`.
-After editing `src/energy/criticality.py` or `src/energy/connectivity.py`, run
-`snakemake -c1 build_energy_criticality -R compute_energy_criticality`, then
-rerun `02_criticality.ipynb`; the rule writes only to `data/results/`, so the
-OneDrive links can stay.
+After editing `src/energy/`, rebuild the networks (set `RUN_BUILD = True` in
+`01_networks.ipynb`, or run the command it prints) and rerun `01_networks.ipynb`.
+After editing `src/energy/criticality.py` or `src/energy/connectivity.py`, ask
+for the network's `criticality.csv` by path with `-R build_energy_criticality`
+(see "Running the model" in the energy docs), then rerun `02_criticality.ipynb`;
+the rule writes only to `data/results/`, so the OneDrive links can stay.
 
 All three import `_helpers.py` as `h`, which takes its paths from
 `config/config.yaml` and `config/energy/energy.yaml`; its docstring lists the

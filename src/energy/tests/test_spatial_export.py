@@ -55,7 +55,7 @@ def _tables():
 
 
 def _network_file(tmp_path):
-    path = tmp_path / "base-mauritius.nc"
+    path = tmp_path / "provided-mauritius.nc"
     path.write_bytes(b"canonical-network")
     return path
 
@@ -63,15 +63,15 @@ def _network_file(tmp_path):
 def test_write_network_geoparquet_round_trips_stable_spatial_contract(tmp_path):
     buses, lines = _tables()
     source_network = _network_file(tmp_path)
-    source_metadata = tmp_path / "base-mauritius_metadata.json"
-    source_metadata.write_text('{"source": "base"}')
+    source_metadata = tmp_path / "provided-mauritius_metadata.json"
+    source_metadata.write_text('{"source": "provided"}')
 
     outputs = write_network_geoparquet(
         buses,
         lines,
         tmp_path,
-        network_id="base-mauritius",
-        network_source="base",
+        network_id="provided-mauritius",
+        network_source="provided",
         methodology="ceb-routed-topology-v3",
         source_network_path=source_network,
         default_region="mauritius",
@@ -212,8 +212,8 @@ def test_network_geoparquet_rejects_invalid_topology(tmp_path, mutation, message
             buses,
             lines,
             tmp_path,
-            network_id="base-mauritius",
-            network_source="base",
+            network_id="provided-mauritius",
+            network_source="provided",
             methodology="test",
             source_network_path=_network_file(tmp_path),
             default_region="mauritius",
@@ -231,8 +231,8 @@ def test_network_geoparquet_requires_expected_geometry_types(tmp_path):
             buses,
             lines,
             tmp_path,
-            network_id="base-mauritius",
-            network_source="base",
+            network_id="provided-mauritius",
+            network_source="provided",
             methodology="test",
             source_network_path=_network_file(tmp_path),
             default_region="mauritius",
