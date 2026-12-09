@@ -1,0 +1,214 @@
+# Island-wide potable and non-potable water supply model. Decisions marked [D#] are listed for review in
+# docs/src/water/island-model-decisions.md.
+#
+# [D1] Period: February 2020 to December 2024. Every Digest reservoir has observed levels
+# from January 2020 (Bagatelle's start), which initialise storage.
+start: "2020-02"
+end: "2024-12"
+
+# [D2] Supply zones: Water Statistics Digest 2024, Table 40. Demand is each zone's recorded
+# surface plus borehole production; borehole volumes are supplied as recorded. Positions are only for the system
+# diagram [D9]: the main town of each zone, as longitude, latitude.
+zones:
+  port_louis:
+    production_name: Port Louis
+    label: Port Louis
+    position: [57.505, -20.162]
+  dws_north:
+    production_name: District water supply (DWS North)
+    label: North
+    position: [57.640, -20.040]
+  dws_east:
+    production_name: District water supply (DWS East)
+    label: East
+    position: [57.715, -20.205]
+  dws_south:
+    production_name: District water supply (DWS South)
+    label: South
+    position: [57.600, -20.440]
+  upper_maw:
+    production_name: Mare Aux Vacoas (Upper MAW)
+    label: Upper Plaines Wilhems
+    position: [57.515, -20.315]
+  lower_maw:
+    production_name: Mare Aux Vacoas (Lower MAW)
+    label: Lower Plaines Wilhems
+    position: [57.465, -20.245]
+
+# Reservoirs with Water Statistics Digest levels that feed treatment plants. Local catchment
+# areas and regulated yields: Mauritius Water Resources Unit reservoir descriptions. La Ferme
+# supplies only non-potable demand [D4]. Basins come from each reservoir's location.
+#
+# [D3] Basin-average SWIO runoff over the local catchment falls well short of the published
+# regulated yields (uplands are wetter than basin averages, and feeders are not modelled). Each
+# reservoir therefore takes an effective share of its basin's runoff: the larger of its local
+# area and the area whose basin-average runoff equals the regulated yield. Mare aux Vacoas has
+# no published yield; its feeder canals' stated volumes (Tatamaka about 15 Mm3 and Parc aux
+# Cerfs 1.75 Mm3 a year) are added to its local runoff. La Nicoliere's yield includes the
+# Midlands transfer, which is modelled, so it keeps its local area.
+reservoirs:
+  mare_aux_vacoas:
+    register_name: Mare aux Vacoas
+    level_series_name: Mare aux Vacoas
+    local_area_km2: 13.0
+    feeder_inflow_mm3_per_year: 16.75
+  mare_longue:
+    register_name: Mare Longue
+    level_series_name: Mare Longue
+    local_area_km2: 6.53
+    regulated_yield_mm3_per_year: 9.7
+  piton_du_milieu:
+    register_name: Piton du Milieu
+    level_series_name: Piton du Milieu
+    local_area_km2: 6.30
+    regulated_yield_mm3_per_year: 8.3
+  midlands_dam:
+    register_name: Midlands
+    level_series_name: Midlands Dam
+    local_area_km2: 17.2
+    regulated_yield_mm3_per_year: 41.0
+  la_nicoliere_reservoir:
+    register_name: La Nicoliere
+    level_series_name: La Nicoliere
+    local_area_km2: 1.08
+  bagatelle_dam:
+    register_name: Bagatelle
+    level_series_name: Bagatelle Dam
+    local_area_km2: 25.85
+    regulated_yield_mm3_per_year: 25.3
+  la_ferme:
+    register_name: La Ferme
+    level_series_name: La Ferme
+    local_area_km2: 19.61
+    regulated_yield_mm3_per_year: 17.0
+
+# [D10] The monthly allocation looks one month ahead only, so without a reserve it empties
+# reservoirs at once. Water below this share of capacity is held back from plants (valued
+# above municipal demand), standing in for operators' hedging. Observed 2020-2024 minima
+# were 29-62% of capacity.
+reservoir_reserve_fraction: 0.3
+# [D16] Between this share of capacity and the reserve, stored water goes to potable supply
+# only; non-potable demand draws only above it. Without it, irrigation empties La Nicoliere
+# each month and its treatment plant runs at half capacity.
+non_potable_cutoff_fraction: 0.5
+# The reserve is checked at the start of each month, so a reservoir just above it can be
+# emptied within the month. Storage never falls below this share of capacity (the lowest
+# observed 2020-2024 monthly mean was 19%, at La Ferme).
+reservoir_minimum_fraction: 0.2
+
+# [D15] Capacities: the register's, except where a CWA annual report gives a current figure
+# (capacity_m3_per_day with capacity_source). Planned upgrades are not applied; see
+# docs/src/water/island-model-decisions.md.
+#
+# Treatment plants: intakes are reservoirs or basin rivers; zones from the plant register's
+# "zones served" [D5]. River intakes without a stated basin use the plant's own basin
+# (Savanne/Mont Blanc in P, La Flora and Rivière du Poste in J) [D12]. Reservoirs used only for irrigation or
+# hydropower (Tamarind Falls, Eau Bleue, Valetta, Dagotier, Diamamouve, Solitude) are not
+# modelled; their runoff reaches the river directly [D4].
+plants:
+  pailles_wtp:
+    register_name: Pailles WTP
+    intakes: [river_W]
+    zones: [port_louis]
+  bagatelle_wtp:
+    register_name: Bagatelle WTP
+    capacity_m3_per_day: 60000
+    capacity_source: CWA Annual Report 2020-21 (rapid gravity filter of 60,000 m3/day)
+    intakes: [bagatelle_dam]
+    zones: [port_louis, lower_maw]
+  la_nicoliere_wtp:
+    register_name: La Nicoliete WTP
+    intakes: [la_nicoliere_reservoir]
+    zones: [port_louis, dws_north]
+  la_marie_wtp:
+    register_name: La Marie WTP
+    capacity_m3_per_day: 130000
+    capacity_source: CWA Annual Report 2016-17, Table 1 (old 60,000 and new 70,000 m3/day)
+    intakes: [mare_aux_vacoas, mare_longue]
+    zones: [upper_maw, lower_maw]
+  piton_du_milieu_wtp:
+    register_name: Piton du Milieu WTP
+    intakes: [piton_du_milieu]
+    zones: [dws_east, dws_south]
+  savanne_mont_blanc_wtp:
+    register_name: Savanne/Mont Blanc WTP
+    intakes: [river_P]
+    zones: [dws_south]
+  la_flora_wtp:
+    register_name: La Flora WTP
+    intakes: [river_J]
+    zones: [dws_south]
+  # Not in the plant register. Intake basin and diagram position from the river's course in
+  # the named river network (mostly basin J) [D12].
+  riviere_du_poste_wtp:
+    display_name: Rivière du Poste WTP
+    capacity_m3_per_day: 15000
+    capacity_source: CWA Annual Report 2016-17, Table 1
+    position: [57.570, -20.379]
+    intakes: [river_J]
+    zones: [dws_south]
+
+# [D6] Surface supply the register does not name (smaller plants and river intakes), per
+# zone, drawn from the rivers of nearby basins after environmental flows. Uncapped; preferred
+# to drawing reservoir storage but not to named plants' river intakes (costs.csv).
+unlisted_intakes:
+  port_louis: [X]
+  dws_north: [A, Z, Y]
+  dws_east: [B, C, D, F]
+  dws_south: [G, H, I, K, L, M, N]
+  upper_maw: [T, S]
+  lower_maw: [U, V]
+
+# [D11] Reservoirs pass downstream at most their own inflow in the month (spill or
+# compensation flow); stored water goes only to plants, transfers and non-potable demand.
+# Without this, the allocation releases storage to meet environmental flows at basin outlets.
+#
+# [D7] Only the La Nicoliere feeder is modelled, drawn from Midlands storage and the Grand
+# River South East (Midlands releases to the river, which feeds the canal). Feeder canals
+# into Mare aux Vacoas (Tatamaka, Parc aux Cerfs, Pradier, Arnaud) and La Ferme are not.
+transfers:
+  la_nicoliere_feeder:
+    from: midlands_dam
+    # The canal also collects Grand River South East flow (basin E) after environmental flows;
+    # La Nicoliere's regulated yield of 71 Mm3 a year relies on it.
+    river_intakes: [E]
+    to: la_nicoliere_reservoir
+    capacity_m3s: 4.25
+
+# [D14] Non-potable (agricultural and industrial) surface water demand: Water Statistics
+# Digest Table 33 annual volumes from reservoirs and from river offtakes, spread evenly over
+# each year. Groundwater use (about 11 Mm3 a year) is not modelled.
+# - Reservoir volumes go to the reservoirs Table 34 lists for irrigation or industry, shared
+#   by non-potable yield: La Nicoliere 47 Mm3 (regulated yield 71 less its plant's
+#   24 Mm3 capacity), drawing on Midlands through the feeder canal; La Ferme 17 Mm3 (its
+#   whole yield). Mare Longue's irrigation via Tamarind Falls and Magenta is not separated.
+# - River volumes are shared between zones by agricultural land in each zone's basins, and
+#   drawn from those basins' rivers after environmental flows and potable supply. The land
+#   cover layer's "Water Body" class (1,002 km2, covering the cane-growing plains) is taken
+#   as agricultural land; its "Open Land" class (17 km2) lies on the reservoirs. The class
+#   labels appear shuffled in the source.
+non_potable:
+  uses: [agricultural, industrial]
+  agricultural_land_class: water_body
+  reservoirs:
+    la_nicoliere_reservoir: {zone: dws_north, yield_mm3_per_year: 47.0}
+    la_ferme: {zone: lower_maw, yield_mm3_per_year: 17.0}
+  basins:
+    port_louis: [W, X]
+    dws_north: [A, Y, Z]
+    dws_east: [B, C, D, E, F]
+    dws_south: [G, H, I, J, K, L, M, N, P]
+    upper_maw: [S, T]
+    lower_maw: [Q, R, U, V]
+
+# Paths relative to the data folder.
+sources:
+  basin_runoff: results/water/inflows/basin-runoff-monthly.parquet
+  environmental_flow: results/water/inflows/basin-environmental-flow.parquet
+  observed_storage: results/water/inflows/reservoir-storage-observed-monthly.parquet
+  basins: processed/water/basins.geoparquet
+  reservoirs: processed/asset/water/potable/reservoirs.geoparquet
+  treatment_plants: processed/asset/water/potable/treatment-plants.geoparquet
+  supply_zone_production: processed/water/supply/supply-zone-production-monthly.parquet
+  water_use: processed/water/supply/water-use-by-source-annual.parquet
+  land_cover: processed/land/land-cover-2024.geoparquet

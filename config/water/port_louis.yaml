@@ -1,0 +1,52 @@
+start: "2023-11"
+end: "2024-10"
+zone: Port Louis
+receiving_basin: X
+# Areas and feeder design capacity: Mauritius Water Resources Unit reservoir descriptions.
+# register_name matches the reservoir asset layer; level_series_name matches the
+# reservoir-levels table from the Water Statistics Digest.
+reservoirs:
+  bagatelle_dam:
+    register_name: Bagatelle
+    level_series_name: Bagatelle Dam
+    basin: W
+    local_area_km2: 25.85
+  midlands_dam:
+    register_name: Midlands
+    level_series_name: Midlands Dam
+    basin: E
+    local_area_km2: 17.2
+  la_nicoliere_reservoir:
+    register_name: La Nicoliere
+    level_series_name: La Nicoliere
+    basin: A
+    local_area_km2: 1.08
+plants:
+  pailles_wtp:
+    register_name: Pailles WTP
+    intake: river_W
+  bagatelle_wtp:
+    register_name: Bagatelle WTP
+    intake: bagatelle_dam
+  la_nicoliere_wtp:
+    register_name: La Nicoliete WTP
+    intake: la_nicoliere_reservoir
+transfers:
+  la_nicoliere_feeder:
+    from: downstream_midlands_dam
+    to: la_nicoliere_reservoir
+    capacity_m3s: 4.25
+validation_gauges:
+  A03: {basin: A}
+  W05: {basin: W, grdc: "1689200"}
+  E07: {basin: E, grdc: "1689300"}
+# Paths relative to the processed data folder, written by workflow/0-preprocess/water.smk.
+sources:
+  swio_runoff: water/hydrology/swio-runoff-monthly.nc
+  basins: water/basins.geoparquet
+  reservoirs: asset/water/potable/reservoirs.geoparquet
+  treatment_plants: asset/water/potable/treatment-plants.geoparquet
+  supply_zone_production: water/supply/supply-zone-production-monthly.parquet
+  reservoir_levels: water/supply/reservoir-levels-monthly.parquet
+  hdb_flows: water/hydrology/hdb-monthly-flows.parquet
+  grdc_flows: water/hydrology/grdc-monthly-flows.parquet
