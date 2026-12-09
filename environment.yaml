@@ -35,8 +35,7 @@ dependencies:
       # transport_flow_model, pinned to a git commit until a working release is
       # published (radiation model changes, branch feat/mu-star).
       # Builds a Rust extension with maturin, hence rust below.
-      - nismod-tfm @ git+https://github.com/nismod/transport_flow_model@2e1df85a3b30f9bbaf3756d9fc7399354cc76c75
-      - h3>=4
+      - nismod-tfm @ git+https://github.com/nismod/transport_flow_model@97a56956ead01beed87f3f8f26c3c979e5408184
       - osmium
       - matplotlib_map_utils
   - plotly>=6
