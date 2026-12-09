@@ -57,7 +57,6 @@ LINK_COLUMNS = (
 )
 
 
-
 #: Top-level config sections a scenario may override. Scenarios apply from
 #: the multimodal network onwards; zones, demand estimation and road
 #: networks are shared by all scenarios.
