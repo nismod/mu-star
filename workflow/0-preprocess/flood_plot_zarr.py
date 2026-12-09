@@ -43,13 +43,21 @@ def main():
                 labels[dim] = f"{value:g}" if isinstance(value, (int, float)) else str(value)
             filename = "_".join([prefix, *(f"{dim}-{value}" for dim, value in labels.items())])
             fig, axes = plt.subplots(
-                1, 2, figsize=(9, 6), constrained_layout=True,
+                1,
+                2,
+                figsize=(9, 6),
+                constrained_layout=True,
                 gridspec_kw={"width_ratios": widths},
             )
             for (name, (west, south, east, north)), ax in zip(ISLANDS.items(), axes, strict=True):
                 island = depth.sel(x=slice(west, east), y=slice(north, south))
                 image = island.plot(
-                    ax=ax, x="x", y="y", cmap=cmap, norm=norm, add_colorbar=False,
+                    ax=ax,
+                    x="x",
+                    y="y",
+                    cmap=cmap,
+                    norm=norm,
+                    add_colorbar=False,
                 )
                 ax.set_title(name)
                 ax.set_xlabel("")

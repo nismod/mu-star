@@ -19,12 +19,12 @@ dependencies:
   - highspy
   - jupyter
   - matplotlib
-  - matplotlib_scalebar
+  - matplotlib-scalebar
   - nbstripout
   - netCDF4
   - networkx
   - notebook
-  - numpy>=1.26,<2
+  - numpy
   - openpyxl
   - osmnx>=2
   - pandas>=2,<3
@@ -36,8 +36,7 @@ dependencies:
       - matplotlib_map_utils
   - plotly>=6
   - pre-commit
-  # pyarrow 26 requires numpy>=2; 19-25 work with numpy 1.26
-  - pyarrow<26
+  - pyarrow
   - reverse_geocoder
   - rioxarray
   - pypsa>=0.30,<0.31

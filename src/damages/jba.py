@@ -50,7 +50,7 @@ _FLUVIAL = Subperil(
     folder="FLRF - River Flood Maps",
     attribution=_ATTRIBUTION,
     citation=_CITATION,
-    parameter=_GWL
+    parameter=_GWL,
 )
 _PLUVIAL = Subperil(
     name="pluvial",
@@ -60,7 +60,7 @@ _PLUVIAL = Subperil(
     folder="FLSW - Surface Water Flood Maps",
     attribution=_ATTRIBUTION,
     citation=_CITATION,
-    parameter=_GWL
+    parameter=_GWL,
 )
 _COASTAL = Subperil(
     name="coastal",
@@ -70,7 +70,7 @@ _COASTAL = Subperil(
     folder="STSU - Coastal Flood Maps",
     attribution=_ATTRIBUTION,
     citation=_CITATION,
-    parameter=_SLR
+    parameter=_SLR,
 )
 _RASTER_FILENAME = re.compile(
     r"MU_(?P<vintage>\d{6})_(?P<code>FLRF|FLSW|STSU)_U"
@@ -93,10 +93,7 @@ def discover_rasters(input_dir: Path, subperil_name: str):
     source_dir = Path(input_dir) / subperil.folder
 
     paths = sorted(
-        Path(parent) / name
-        for parent, _, files in os.walk(source_dir)
-        for name in files
-        if name.endswith(".tif")
+        Path(parent) / name for parent, _, files in os.walk(source_dir) for name in files if name.endswith(".tif")
     )
 
     rasters = {}

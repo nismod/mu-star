@@ -6,6 +6,7 @@ Maps with main econ activity and relation to utilities:
 - Energy (?)
 """
 
+
 def econ_utilities(
     output_path,
     wtp_path,
@@ -29,29 +30,25 @@ def econ_utilities(
 
     import contextily as ctx
     import geopandas as gpd
-    import ibis as ib
     import ibis.selectors as s
     import igraph as ig
-
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.colors as matc
     import matplotlib.pyplot as plt
-    from matplotlib_scalebar.scalebar import ScaleBar
-    
     import numpy as np
     import osmnx as ox
     import pandas as pd
-    
-    import shapely as shp
-    from shapely import LineString, box
     import reverse_geocoder as rg
-    
-    from ibis import _
     import scalenav.oop as snoo
+    import shapely as shp
     from globdata import ISIC_CODES, plotting
-    from globdata.parameters import make_long_labels
     from globdata.catalogue import load_catalogue
+    from globdata.parameters import make_long_labels
+    from ibis import _
+    from matplotlib_scalebar.scalebar import ScaleBar
+    from shapely import LineString
 
     remote_catalogue = load_catalogue()
 
@@ -68,34 +65,34 @@ def econ_utilities(
     )
 
     conn = snoo.connect()
-    ## Focus Area
+    # Focus Area
     region_gid_0 = [country_code]
-    region = conn.read_parquet(catalogue["custom_bounds"]).cast({"geometry":"GEOMETRY"}).filter(_.gid_0.isin(region_gid_0))
-
-    # region_bound = region.select("geometry").execute().set_crs("epsg:4326")["geometry"][0]
-    
-    # region_bbox = region.select("geometry").execute().total_bounds
     limits = plot_limits
-    xmin, ymin, xmax, ymax = limits
-    region_small_box = box(*limits)
 
     def geocoder_xy(query: str):
         return ox.geocode(query=query)[::-1]
 
     # gadm = region.execute().set_crs("epsg:4326")
-    
-    gadm = conn.read_parquet(remote_catalogue['gadm_gid_0']).filter(_["gid_0"].isin(region_gid_0)).cast({"geometry_simple" : "GEOMETRY"}).execute().set_crs("epsg:4326")
+
+    gadm = (
+        conn.read_parquet(remote_catalogue["gadm_gid_0"])
+        .filter(_["gid_0"].isin(region_gid_0))
+        .cast({"geometry_simple": "GEOMETRY"})
+        .execute()
+        .set_crs("epsg:4326")
+    )
 
     roads = (
-        conn.read_parquet(roads_path)
-        # .filter(_["class"].isin(["primary", "secondary", "tertiary"]))
-        .select(
-            "id", 
-            "geometry"
+        (
+            conn.read_parquet(roads_path)
+            # .filter(_["class"].isin(["primary", "secondary", "tertiary"]))
+            .select("id", "geometry")
         )
-    ).execute().set_crs("epsg:4326")
+        .execute()
+        .set_crs("epsg:4326")
+    )
 
-    ### WWTP & WTP
+    # WWTP & WTP
 
     _wtp_gdf = gpd.read_file(wtp_path)
     _wtp_gdf.columns = [var.lower() for var in _wtp_gdf.columns]
@@ -108,35 +105,33 @@ def econ_utilities(
         }
     )
 
-    ### Substations
+    # Substations
 
-    _substat = conn.read_parquet(substations_path).cast({"geometry" : "GEOMETRY"}).execute().set_crs("epsg:4326")
+    _substat = conn.read_parquet(substations_path).cast({"geometry": "GEOMETRY"}).execute().set_crs("epsg:4326")
 
+    # Preview plot of utility assets locations
 
-    ### Preview plot of utility assets locations
-
-
-    fig, ax = plt.subplots(figsize=(10,10))
+    fig, ax = plt.subplots(figsize=(10, 10))
 
     ax.set_axis_off()
     ax.grid("off")
 
     gadm.plot(
         ax=ax,
-        linewidth=.7,
-        facecolor='none',
+        linewidth=0.7,
+        facecolor="none",
     )
 
     _wtp_gdf.plot(
         ax=ax,
         color="darkblue",
-        label='Water TP',
+        label="Water TP",
     )
 
     _wwtp_gdf.plot(
         ax=ax,
-        color='orange',
-        label='Waste Water TP',
+        color="orange",
+        label="Waste Water TP",
     )
 
     _substat.plot(
@@ -157,27 +152,27 @@ def econ_utilities(
 
     ax.legend()
 
-    try : 
+    try:
         ctx.add_basemap(
             ax=ax,
             source=ctx.providers.Esri.WorldImagery,
-            crs='EPSG:4326',
+            crs="EPSG:4326",
             zoom=11,
             attribution="Basemap: Esri World Imagery",
-        ) # ctx.providers.CartoDB.Positron ; ctx.providers.CartoDB.DarkMatter
-    except Exception as e:
+        )  # ctx.providers.CartoDB.Positron ; ctx.providers.CartoDB.DarkMatter
+    except Exception:
         pass
 
     ax.set_title("Locations of utility assets")
-    plt.savefig(f'{econ_utilities_figs}/asset_locations.png')
+    plt.savefig(f"{econ_utilities_figs}/asset_locations.png")
     plt.close()
 
-    ## GRAPH
-    ### cppRosm data
+    # GRAPH
+    # cppRosm data
     nodes = pd.read_csv(nodes_path).astype({"id": str})
     edges = pd.read_csv(edges_path).astype({"from": str, "to": str})
 
-    ### Build igraph
+    # Build igraph
     node_index = dict(zip(nodes["id"], range(len(nodes))))
 
     edge_list = [
@@ -201,9 +196,6 @@ def econ_utilities(
 
     # largest connected component (weak for directed graphs)
     road_graph = road_graph_raw.components(mode="weak").giant()
-
-    # optional: get original node ids if available
-    largest_node_ids = road_graph.vs["id"] if "id" in road_graph.vertex_attributes() else None
 
     # simplify the graph
     road_graph.simplify(
@@ -247,14 +239,11 @@ def econ_utilities(
     # ]
 
     def build_road_geometry(nodes, edges, crs: str = "epsg:4326") -> gpd.GeoDataFrame:
-        
+
         nodes = nodes[~nodes.duplicated()]
 
         if not nodes.index.name == "id":
             nodes.set_index("id", inplace=True)
-
-        # for row in edges.iterrows():
-        #     edge_list.append(LineString([nodes.loc[row['from'],['lon','lat']].values.flatten(),nodes.loc[row['to'],['lon','lat']].values.flatten()]))
 
         def build_linestring(nodes, id_from, id_to):
             try:
@@ -264,22 +253,19 @@ def econ_utilities(
                         nodes.loc[id_to, ["lon", "lat"]].values.flatten(),
                     ]
                 )
-            except (KeyError, IndexError, TypeError) as e:
+            except (KeyError, IndexError, TypeError):
                 # missing or malformed node -> skip this edge
                 return None
 
-        # edges['geometry'] = edges.apply(lambda row: LineString([nodes.loc[row['from'],['lon','lat']].values.flatten(),nodes.loc[row['to'],['lon','lat']].values.flatten()]),axis=1)
         edges["geometry"] = edges.apply(lambda row: build_linestring(nodes, row["from"], row["to"]), axis=1)
-
-        # edges_geom = gpd.GeoDataFrame(edges, geometry=gpd.GeoSeries(edge_list,crs=crs))
 
         return gpd.GeoDataFrame(edges, geometry="geometry", crs=crs)
 
     edges_main = build_road_geometry(nodes_df, edges=edges_df[edges_df.highway.isin(main_roads)])
 
-    ### Identifying the main nodes for each utilities type
+    # Identifying the main nodes for each utilities type
 
-    #### Roads
+    # Roads
     # extract vertex ids (original node ids) for edges whose 'highway' is in main_roads
     main_edge_vertices = set()
 
@@ -293,7 +279,7 @@ def econ_utilities(
 
     main_nodes = nodes.loc[nodes.id.isin(main_vertices)]
 
-    ### WTP & WWTP road connection
+    # WTP & WWTP road connection
     wwtp_gdf = gpd.sjoin_nearest(
         _wwtp_gdf[["name", "geometry"]].to_crs("esri:54009"),
         nodes_gdf[["id", "geometry"]].to_crs("esri:54009"),
@@ -313,7 +299,7 @@ def econ_utilities(
     wtp_gdf = wtp_gdf[~wtp_gdf["name"].duplicated()]
 
     substations = gpd.sjoin_nearest(
-        _substat[["name","geometry"]].to_crs("esri:54009"),
+        _substat[["name", "geometry"]].to_crs("esri:54009"),
         nodes_gdf[["id", "geometry"]].to_crs("esri:54009"),
         how="left",
         distance_col="nearest_dist",
@@ -325,7 +311,7 @@ def econ_utilities(
     def graph_voronoi(road_graph, seed_vertex_idxs, name="voronoi_seed"):
         try:
             import heapq
-        except Exception as e:
+        except Exception:
             logging.log(msg="Could not import dependency `heapq`.")
 
         weights = road_graph.es["length"]
@@ -381,16 +367,16 @@ def econ_utilities(
     wtp_seed_vertex_idxs = [node_index_lcc[nid] for nid in wtp_gdf["id"] if nid in node_index_lcc]
 
     road_graph_voronoi = graph_voronoi(road_graph, wtp_seed_vertex_idxs, name="wtp_seed")
-    
-    ## Substations road voronoi
+
+    # Substations road voronoi
     substat_seed_vertex_idxs = [node_index_lcc[nid] for nid in substations["id"] if nid in node_index_lcc]
-    
+
     road_graph_voronoi = graph_voronoi(road_graph, substat_seed_vertex_idxs, name="substat_seed")
 
     print("found the graph voronois")
 
     road_graph_voronoi.summary()
-    
+
     nodes_seed_gdf = gpd.GeoDataFrame(
         main_nodes,
         geometry=gpd.points_from_xy(
@@ -410,7 +396,7 @@ def econ_utilities(
                 "voronoi_seed": road_graph_voronoi.vs["voronoi_seed"],
                 "wwtp_seed": road_graph_voronoi.vs["wwtp_seed"],
                 "wtp_seed": road_graph_voronoi.vs["wtp_seed"],
-                "substat_seed" : road_graph_voronoi.vs["substat_seed"],
+                "substat_seed": road_graph_voronoi.vs["substat_seed"],
             },
             geometry=gpd.points_from_xy(road_graph_voronoi.vs["lon"], road_graph_voronoi.vs["lat"]),
             crs="EPSG:4326",
@@ -420,7 +406,7 @@ def econ_utilities(
                 "voronoi_seed": -1,
                 "wwtp_seed": -1,
                 "wtp_seed": -1,
-                "substat_seed" : -1,
+                "substat_seed": -1,
             }
         )
         .astype(
@@ -433,14 +419,6 @@ def econ_utilities(
             }
         )
     )
-
-    # print(voronoi_gdf.shape)
-
-    voronoi_esri = voronoi_gdf.to_crs("ESRI:54009")
-
-    region_small_box_esri = gpd.GeoSeries(region_small_box, crs="EPSG:4326").to_crs("ESRI:54009")
-
-    limits_esri = region_small_box_esri.total_bounds
 
     bbox_x, bbox_y = (
         np.mean(limits[0::2]),
@@ -472,11 +450,11 @@ def econ_utilities(
 
     voronoids_params = {
         # "s" : .01,
-        "linewidth": .1,
+        "linewidth": 0.1,
         "cmap": "Set2",
-        "markersize": .1,
+        "markersize": 0.1,
     }
-    
+
     print("starting plotting")
 
     fig, axs = plt.subplots(
@@ -491,7 +469,7 @@ def econ_utilities(
 
     # Highway access
     print("plotting")
-    
+
     if full_plots:
         voronoi_gdf.set_geometry("geometry").plot(
             ax=axs[0],
@@ -505,11 +483,11 @@ def econ_utilities(
 
     nodes_seed_gdf.plot(
         ax=axs[0],
-        markersize=markersizes/4,
+        markersize=markersizes / 4,
         color=color,
     )
 
-    ### Waste water treatment plants
+    # Waste water treatment plants
     print("plotting")
     if full_plots:
         voronoi_gdf.set_geometry("geometry").plot(
@@ -532,8 +510,8 @@ def econ_utilities(
     )
     axs[1].set(title="Waste Water Treatment Plants")
     # push_text_free(fig, axs[1])
-    
-    ## Water treatment plants
+
+    # Water treatment plants
     print("plotting")
     if full_plots:
         voronoi_gdf.set_geometry("geometry").plot(
@@ -550,7 +528,7 @@ def econ_utilities(
     #     annotations=wtp_gdf.set_index('name')['geometry'],
     #     shift=.5,
     # )
-    
+
     wtp_gdf.plot(
         ax=axs[2],
         markersize=markersizes,
@@ -559,7 +537,7 @@ def econ_utilities(
     axs[2].set(title="Water Treatment Plants")
     # push_text_free(fig, axs[2])
 
-    ## Substations 
+    # Substations
     print("plotting")
     if full_plots:
         voronoi_gdf.set_geometry("geometry").plot(
@@ -570,7 +548,7 @@ def econ_utilities(
             # s=0.1,
             # linewidth=0.1,
         )
-    
+
     substations.plot(
         ax=axs[3],
         markersize=markersizes,
@@ -579,7 +557,7 @@ def econ_utilities(
     axs[3].set(title="Power Substations")
 
     for ax in axs:
-        gadm.plot(  
+        gadm.plot(
             ax=ax,
             linewidth=0.3,
             facecolor="none",
@@ -601,7 +579,7 @@ def econ_utilities(
     plt.savefig(voronoids_fig, dpi=dpi)
     plt.close()
 
-    ### Adding the econ outputs
+    # Adding the econ outputs
     econ = (
         conn.read_parquet(
             output_path,
@@ -629,28 +607,22 @@ def econ_utilities(
             snoo.add_centr,
         )
     )
-    
+
     # pull econ ibis table into a GeoDataFrame (geom column expected)
-    econ_gdf = (
-        econ
-        .execute()
-        .set_crs(
-            "EPSG:4326", 
-            allow_override=True
-        )
-        .set_geometry("geom")
-    )
+    econ_gdf = econ.execute().set_crs("EPSG:4326", allow_override=True).set_geometry("geom")
 
     # find nearest node for each econ geometry
     econ_with_node_df = gpd.sjoin_nearest(
         econ_gdf.to_crs("esri:54009"),
-        voronoi_gdf[[
-            "voronoi_seed", 
-            "wwtp_seed", 
-            "wtp_seed", 
-            "substat_seed", 
-            "geometry",
-        ]].to_crs("esri:54009"),
+        voronoi_gdf[
+            [
+                "voronoi_seed",
+                "wwtp_seed",
+                "wtp_seed",
+                "substat_seed",
+                "geometry",
+            ]
+        ].to_crs("esri:54009"),
         how="left",
         distance_col="nearest_dist",
     )
@@ -673,8 +645,8 @@ def econ_utilities(
         exclude=False,
     )
 
-    ### Plotting Sector Access
-    ### Features that need to be included for different sectors
+    # Plotting Sector Access
+    # Features that need to be included for different sectors
     # education = ox.features_from_place("",tags={"amenity" : ["education", 'university']})
     # reverse_geocoded = ox.features_from_point(
     #     geocoder_xy('aeroport, Mauritius')[::-1],
@@ -694,11 +666,10 @@ def econ_utilities(
     port = geocoder_xy("Port, Port-Louis, Mauritius")
 
     airport = geocoder_xy("airport, Mauritius")
-    
+
     university = geocoder_xy("University of technology, Mauritius")
 
     university_masc = geocoder_xy("Universite des Mascareignes, Maurice")
-
 
     MAP_FEATURES: dict[str, dict[str, shp.Geometry]] = {
         "Section C": {},
@@ -718,13 +689,13 @@ def econ_utilities(
         "Section N": {},
         "Section O": {},
         "Section P": {
-            "Univ of Technology" : university,
-            "Uni de Mascaraignes" : university_masc,
+            "Univ of Technology": university,
+            "Uni de Mascaraignes": university_masc,
         },
         "Section Q": {},
         "Section R": {},
         "Section S": {},
-        "total" : {}
+        "total": {},
     }
 
     def geocode_coords(coords, suffix: bool = True):
@@ -746,26 +717,22 @@ def econ_utilities(
         "voronoi_seed": "Road network",
         "wwtp_seed": "Waste Water Treatment",
         "wtp_seed": "Water Treatment",
-        "substat_seed" : "Power Substations",
+        "substat_seed": "Power Substations",
     }
-
-    plot_root = np.sqrt(len(output_cols))
-
-    # nrow, ncol = int(np.floor(plot_root)), int(np.ceil(plot_root))
 
     output_cols.add("total_var")
 
     output_cols_list = list(output_cols)
 
     annotations_params = dict(
-        shift=1,           # 0 = centre, 1 = axes border
-        curvature=0.05,      # arrow curvature
-        text_color='dimgray',     # inherit the active text color
+        shift=1,  # 0 = centre, 1 = axes border
+        curvature=0.05,  # arrow curvature
+        text_color="dimgray",  # inherit the active text color
         arrow_color="0.35",  # neutral grey
-        text_size=7,      # inherit the active font size
-        line_width=0.3,      # arrow line width in points
-        arrowhead_size=9,    # Matplotlib mutation scale
-        arrowprops=None,     # optional advanced arrow overrides
+        text_size=7,  # inherit the active font size
+        line_width=0.3,  # arrow line width in points
+        arrowhead_size=9,  # Matplotlib mutation scale
+        arrowprops=None,  # optional advanced arrow overrides
         # Additional Matplotlib text options can be added here:
         # backgroundcolor="white",
         fontweight="normal",
@@ -824,7 +791,7 @@ def econ_utilities(
 
             values = sector_data[var].fillna(0).astype(float)
 
-            sizes = (values.clip(lower=0)) / (np.max(values)) * 50  + 10
+            sizes = (values.clip(lower=0)) / (np.max(values)) * 50 + 10
 
             gadm.plot(
                 ax=ax,
@@ -842,9 +809,9 @@ def econ_utilities(
                     alpha=0.4,
                 )
 
-            top_n_annotate:int = 3
+            top_n_annotate: int = 3
 
-            ### CUSTOM ANNOTATIONS PER UTILITIES SECTOR
+            # CUSTOM ANNOTATIONS PER UTILITIES SECTOR
 
             if seed_ == "voronoi_seed":
                 ax.legend()
@@ -870,14 +837,14 @@ def econ_utilities(
                         line_width=0.7,  # arrow line width in points
                         arrowhead_size=7,  # Matplotlib mutation scale
                         arrowprops=None,  # optional advanced arrow overrides
-                        ### Additional Matplotlib text options can be added here:
+                        # Additional Matplotlib text options can be added here:
                         fontweight="normal",
                         alpha=1.0,
                         backgroundcolor="white",
                     )
                     # print(map_features)
 
-                except Exception as a:
+                except Exception:
                     pass
 
                 settlements = sector_data.tail(3)["geometry"].copy()
@@ -965,8 +932,9 @@ def econ_utilities(
                 # push_text_free(fig, ax)
 
             if seed_ == "substat_seed":
-                
-                substations_annotations = substations.merge(sector_data[[seed_, var]], left_on="id", right_on=seed_, how="left")
+                substations_annotations = substations.merge(
+                    sector_data[[seed_, var]], left_on="id", right_on=seed_, how="left"
+                )
                 substations_annotations.index = substations["name"]
                 substations_annotations = substations_annotations.sort_values(
                     by=var,
@@ -1028,4 +996,3 @@ def econ_utilities(
 
         plt.savefig(econ_utilities_figs / f"{var}.png", dpi=dpi)
         plt.close()
-
