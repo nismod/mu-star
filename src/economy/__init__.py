@@ -32,7 +32,7 @@ roads_path: str = "data/incoming/Infrastructure/Road Network/overture/roads.parq
 cppRosm_roads: str = "data/processed/cppRosm_network/"
 voronoids_fig_path: str = "figures/economic/utilities/voronoids.png"
 econ_utilities_folder: str = "figures/economic/utilities"
-substations_path:str = "data/processed/Socio-Economic/support_data/substations_named.parquet"
+substations_path: str = "data/processed/Socio-Economic/support_data/substations_named.parquet"
 
 main_roads = [
     "trunk",
@@ -42,5 +42,5 @@ main_roads = [
 
 # wide: (57.0808, -20.6867, 58.0698, -19.8)
 # tight: (57.294,-20.535,57.832,-19.966)
-utility_plot_limits = (57.294,-20.535,57.832,-19.966)
+utility_plot_limits = (57.294, -20.535, 57.832, -19.966)
 utility_full_plots: bool = False

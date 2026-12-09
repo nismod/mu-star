@@ -7,9 +7,7 @@ def _make_constraints(constraint_settings):
     from globdata.base_constraints import ModelConstraint
 
     settings = dict(constraint_settings)
-    settings["proxy_to_sector"] = {
-        section: set(layers) for section, layers in settings["proxy_to_sector"].items()
-    }
+    settings["proxy_to_sector"] = {section: set(layers) for section, layers in settings["proxy_to_sector"].items()}
     return ModelConstraint(**settings)
 
 
@@ -72,14 +70,11 @@ def prepare_model_setup(
         path=constraint_path,
         overwrite=True,
     )
-    looked_up = (
-        dose.pipe(
-            region_lookup,
-            value=model_settings["region"],
-            columns=constraints.search_columns,
-        )
-        .order_by(constraints.constraint_id_col)
-    )
+    looked_up = dose.pipe(
+        region_lookup,
+        value=model_settings["region"],
+        columns=constraints.search_columns,
+    ).order_by(constraints.constraint_id_col)
     if looked_up.count().execute() == 0:
         raise ValueError(f"No constraint rows found for region {model_settings['region']!r}")
 

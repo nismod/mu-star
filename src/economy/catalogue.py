@@ -17,6 +17,7 @@ catalogue_layer_include = [
     layer for layer in catalogue_include if layer != "custom_bounds" and not layer.startswith("mus_gdp")
 ]
 
+
 def catalogue_output_directories(catalogue, layer_names):
     """Return each catalogue key's exact processed-directory name from its source glob."""
     directories = {}
@@ -87,9 +88,7 @@ def preprocess_local_catalogue(catalogue, layer_names, country_code, output_mani
     if missing_sources:
         raise KeyError(f"Source catalogue is missing requested layers: {sorted(missing_sources)}")
     unsupported_sources = [
-        layer
-        for layer in layer_names
-        if "://" in catalogue[layer] and not catalogue[layer].startswith("s3://")
+        layer for layer in layer_names if "://" in catalogue[layer] and not catalogue[layer].startswith("s3://")
     ]
     if unsupported_sources:
         raise ValueError(f"Catalogue sources must be S3 or local filesystem paths: {unsupported_sources}")

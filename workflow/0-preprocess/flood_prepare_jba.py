@@ -36,7 +36,10 @@ def prepare(input_dir: Path, subperil_name: str, bounds: tuple, output: Path):
     with rioxarray.open_rasterio(next(iter(rasters.values()))) as source:
         west, south, east, north = bounds
         reference = source.rio.clip_box(
-            minx=west, miny=south, maxx=east, maxy=north,
+            minx=west,
+            miny=south,
+            maxx=east,
+            maxy=north,
         ).squeeze("band", drop=True)
         x, y = reference.x, reference.y
         transform = reference.rio.transform()
