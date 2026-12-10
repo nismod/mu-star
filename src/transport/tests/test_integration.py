@@ -47,6 +47,11 @@ def test_pipeline(toy):
     roads = sets[sets.asset_type == "road"]
     assert roads["link_changes"].map(len).gt(0).any()
 
+    # Jobs by district are checked against the census workplaces (CA27 columns).
+    check = pd.read_csv(out / "jobs-district-check.csv", dtype={"district": str})
+    assert set(check["district"]) == {"11", "12"}
+    assert check["jobs_share"].sum() == pytest.approx(1.0)
+
     crit = pd.read_csv(out / "crit.csv")
     assert crit["evaluated"].all()
 

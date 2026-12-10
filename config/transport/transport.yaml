@@ -123,20 +123,11 @@ transport_land:
       other_workplaces: [Not stated, Rodrigues and Outer Islands, Outside Mauritius]
       drop: [Total]  # total columns / rows
 
-    # The H3 economic activity layer is produced by a mu-star rule
-    # (economic_activity_h3, currently a stub), not given as a path here. It is
-    # wide: one row per cell, one column of output per sector.
-    economic_activity_columns:
-      cell: h3_index
-      # Sector output columns: every column starting with this prefix
-      # (the rest of the name is the sector code, e.g. "gva_C").
-      sector_prefix: "gva_"
-    # Sectoral productivity, output per worker, to turn output into jobs.
-    # Columns: sector, output_per_worker (same currency and year as the
-    # activity layer). TODO: build from Statistics Mauritius national accounts
-    # and employment by industry. If the file is missing, output is used as
-    # relative attractiveness only.
-    output_per_worker: incoming/Socio-economic/GDP/output-per-worker-by-sector.csv
+    # Jobs per H3 cell (trip destinations) come from the economics workflow
+    # (rule economic_jobs_h3 in workflow/0-preprocess/economy.smk), not from a
+    # path here: 2022 census employment by ISIC section, shared out by each
+    # cell's share of the section's modelled output. Sections A, B, T and U
+    # are not modelled and have no jobs. See docs/src/economics.md.
 
   # 2022 census district codes (second digit of the geographical code) and the
   # names used in CA27.
@@ -163,16 +154,15 @@ transport_land:
 
   # --- Jobs (destination mass) -------------------------------------------------
   jobs:
-    # Scale total jobs to equal total employed residents (closed-island assumption).
+    # Scale total jobs to equal total employed residents (closed-island
+    # assumption). This also spreads the workers of sections with no jobs
+    # (A, B, T, U, not stated) over the other sections' locations.
     scale_to_employed_residents: true
-    # Column of the output-per-worker table to divide by. The adjusted column
-    # leaves out value added that has few or no workers behind it: global
-    # business companies (sections G, K, M) and the imputed rent of
-    # owner-occupied dwellings (about 78% of section L).
-    output_per_worker_column: output_per_worker_adjusted
-    # ISIC sections to leave out of commuting destinations, e.g. A (agriculture)
-    # if those workers mostly live on site. TODO: agree.
-    exclude_sectors: []
+    # Check jobs per district against the census workplace totals (CA27
+    # columns, islands with district_od: true). Districts whose share of jobs
+    # differs from their share of census workplaces by more than this ratio
+    # (outside [1/x, x]) are flagged. A check only: jobs are not adjusted.
+    district_check_tolerance: 1.25
 
   # --- OD estimation: radiation model -----------------------------------------
   radiation:

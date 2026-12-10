@@ -297,6 +297,13 @@ def script_chain(config: str | Path, inputs: str | Path, outputs: str | Path, n_
             output_summary=o / "ca27.json",
         ),
         _cmd(
+            p0 / "transport_jobs_district_check.py",
+            **common,
+            zones=i / "zones.geoparquet",
+            district_od=o / "ca27.parquet",
+            output=o / "jobs-district-check.csv",
+        ),
+        _cmd(
             p0 / "transport_radiation_od.py",
             **zoning,
             zones=i / "zones.geoparquet",

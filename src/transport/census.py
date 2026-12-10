@@ -39,3 +39,24 @@ def match_codes(areas: pd.DataFrame, lookup: pd.DataFrame, district_codes: dict,
         district_code = code_of_district.get(normalise(district))
         codes[index] = by_district.get((district_code, key)) or unique.get(key)
     return pd.Series(codes, dtype=object)
+
+
+def compare_jobs_by_district(zones: pd.DataFrame, district_od: pd.DataFrame, tolerance: float) -> pd.DataFrame:
+    """Modelled jobs by district against census workplace totals (CA27 columns).
+
+    zones: district and jobs per zone. district_od: origin_district,
+    destination_district, workers (CA27, nine by nine). Shares are compared,
+    not totals, because jobs are scaled to employed residents and CA27 leaves
+    out workplaces that are not stated or off the island. A district is
+    flagged when the ratio of its shares is outside [1/tolerance, tolerance].
+    """
+    jobs = zones.assign(district=zones["district"].astype(str)).groupby("district")["jobs"].sum()
+    census = district_od.assign(district=district_od["destination_district"].astype(str))
+    census = census.groupby("district")["workers"].sum()
+    out = pd.DataFrame({"jobs": jobs, "census_workplaces": census}).fillna(0.0)
+    out["jobs_share"] = out["jobs"] / out["jobs"].sum()
+    out["census_share"] = out["census_workplaces"] / out["census_workplaces"].sum()
+    out["share_ratio"] = out["jobs_share"] / out["census_share"]
+    out["flagged"] = (out["share_ratio"] > tolerance) | (out["share_ratio"] < 1 / tolerance)
+    out.index.name = "district"
+    return out.reset_index()

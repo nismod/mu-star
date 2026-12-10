@@ -45,8 +45,8 @@ config, not the scripts.
 | 5 | Children by area and age band | origins of school trips | Vol. II sheet D2 (5-year bands); 10–11 and 12–14 split using district single-year shares from D1 | **open** (`transport_open_census_tables`) | `incoming/Socio-economic/Census/2022/children-by-area-age.csv` |
 | 6 | Total population by area | scaling WorldPop to people | Vol. II sheet D2 | **open** (the `population` column of item 1) | column in item 1 |
 | 7 | WorldPop gridded population | spatial pattern within areas | WorldPop Global2 R2025A, 2022, 100 m constrained (CC BY 4.0) | **open** (`transport_open_osm_worldpop_total`) | `incoming/Population/WorldPop/mus_ppp_2022_constrained.tif` |
-| 8 | H3 economic activity (output by sector) | jobs (trip destinations) | mu-star economics workflow, rule `economic_activity_h3` | mu-star (stub; path and columns need checking) | `processed/economy/{zoning}/economic-activity.parquet` |
-| 9 | Output per worker by sector | converting output to jobs | Statistics Mauritius: GVA by industry (National Accounts 2013–2026 series, Table 3, 2022) ÷ 2022 census employment by industry (Vol. VII, CA3) | **open** (`transport_open_stats_output_per_worker`) | `incoming/Socio-economic/GDP/output-per-worker-by-sector.csv` |
+| 8 | Jobs per H3 cell | jobs (trip destinations) | mu-star economics workflow, rule `economic_jobs_h3`: 2022 census employment by section (Vol. VII, CA3) shared out by each cell's share of the section's modelled output (pinned BHM model run) | mu-star (see the economics chapter) | `processed/economy/{zoning}/jobs.parquet` |
+| 9 | *(no longer used: output per worker; jobs now come from item 8)* | | | | |
 | 10 | Schools | destinations of school trips | Official geoportal primary school list plus OpenStreetMap; no enrolment, so placeholder capacities. Ministry of Education list still wanted | **open fallback** (`transport_open_osm_schools`) | `incoming/Education/{island}/schools.gpkg` |
 | 11 | Road network | car routing, bus mapping, criticality assets | provided; else OpenStreetMap (ODbL) | **open fallback** (`transport_open_osm_roads`) | `incoming/Infrastructure/Transport/{island}/road/roads.gpkg` |
 | 12 | Bus stops | bus network | provided; else www.mauritius-buses.com (transcribed from NLTA timetables, no explicit reuse licence) with stop locations from OpenStreetMap. Locations are approximate | **open fallback** (`transport_open_bus_write`) | `incoming/Infrastructure/Transport/{island}/bus/bus_stops.gpkg` |
@@ -95,16 +95,6 @@ by hand at the same location is used as it is. What to know about them:
     publishing derived files. Official NLTA stop coordinates or a GTFS feed
     would replace all of this.
   - Rodrigues buses are not covered: its bus inputs must be provided.
-- *Output per worker* (`transport_open_stats.smk`): run this rule before
-  the jobs step, which uses the table only if the file exists.
-  - The table has `output_per_worker` and `output_per_worker_adjusted`.
-    The adjusted column leaves out global business companies (sections G, K
-    and M) and the imputed rent of owner-occupied dwellings (about 78% of
-    section L). The jobs step uses it by default
-    (`jobs.output_per_worker_column`).
-  - Section T (households as employers) shares section S's ratio.
-  - The ratios depend on the national accounts basis: the older Digest of
-    National Accounts gives noticeably different 2022 values.
 - *School enrolment* by district and level (Digest of Education Statistics
   2025) is written to `incoming/Education/enrolment-by-district-level.csv`.
   No school-by-school enrolment is published. It is not yet used to scale
@@ -197,22 +187,18 @@ There is one row per residence district × sex × age group, as printed.
 This is a single-band GeoTIFF of persons per pixel (about 100 m). Nodata
 and negative values are treated as zero.
 
-### 8. H3 economic activity: `economic-activity.parquet`
+### 8. Jobs per H3 cell: `jobs.parquet`
+
+Produced by the economics workflow (`economic_jobs_h3`), not provided. The
+method, sources and the sections with no jobs are described in the
+economics chapter.
 
 | Column | Type | Description |
 | --- | --- | --- |
-| **`h3_index`** | str | H3 cell at the `{zoning}` resolution or finer |
-| **`gva_<sector>`** | float | output (GVA) of each sector, one column per ISIC section, e.g. `gva_C` |
-| `geometry` | Polygon | cell outline (optional) |
-
-The prefix and cell column name are set in `inputs.economic_activity_columns`.
-
-### 9. Output per worker: `output-per-worker-by-sector.csv`
-
-| Column | Type | Description |
-| --- | --- | --- |
-| **`sector`** | str | sector code, matching the `gva_<sector>` suffix |
-| **`output_per_worker`** | float | output per worker, in the same currency and year as item 8 |
+| **`h3_index`** | str | H3 cell at the `{zoning}` resolution |
+| **`jobs`** | float | jobs in all sections (2022 census employment, national) |
+| `output` | float | modelled output in all sections (USD) |
+| `jobs_<section>` | float | jobs in each ISIC section with modelled output (C to S) |
 
 ### 10. Schools: `schools.gpkg`
 
@@ -354,7 +340,6 @@ the contract between rules, and with the viewer.
 | `population/worldpop-scaled.tif` | `transport_scale_worldpop` | WorldPop scaled to each area's `scale_target` |
 | `population/worldpop-census-check.csv` | `transport_scale_worldpop` | `zone_id`, `census_target`, `worldpop_population`, `ratio`, `flagged` |
 | `zones/{zoning}/residents.parquet` | `transport_residents_h3` | `h3_index`, `population`, `employed_residents`, `census_zone_id`, `centroid_x`, `centroid_y` (population-weighted, EPSG:32740) |
-| `zones/{zoning}/jobs.parquet` | `transport_jobs_h3` | `h3_index`, `output`, `jobs`, `jobs_<sector>` (national, unscaled) |
 | `zones/{zoning}/children.parquet` | `transport_school_children` | `h3_index`, `level`, `children` (enrolled, by residence) |
 
 ### Per island: `{data}/processed/transport/{island}/`
@@ -362,6 +347,7 @@ the contract between rules, and with the viewer.
 | File | Rule | Columns |
 | --- | --- | --- |
 | `zones/{zoning}/zones.geoparquet` | `transport_zones` | `zone_id` (= H3 cell), `population`, `employed_residents`, `jobs` (scaled to the island's employed residents), `output`, `jobs_<sector>`, `census_zone_id`, `district`, `island_code`, geometry (Point: zone centroid) |
+| `zones/{zoning}/jobs-district-check.csv` | `transport_jobs_district_check` | `district`, `jobs`, `census_workplaces`, `jobs_share`, `census_share`, `share_ratio`, `flagged` (Mauritius only: CA27 workplace columns) |
 | `networks/road/edges.geoparquet` | `transport_road_network` | input columns plus `length_km`, `speed_kph`, `capacity_vph`, `time_min`; LineString |
 | `networks/road/nodes.geoparquet` | `transport_road_network` | `node_id`, geometry (Point) |
 | `networks/bus/stops.geoparquet` | `transport_bus_network` | input columns plus `road_node`, `snap_m` |

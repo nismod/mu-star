@@ -179,3 +179,9 @@ rule transport_land_all:
             zoning="h3-r8",
             scenario=config["transport_land"]["default_scenarios"],
         ),
+        expand(
+            "{data}/processed/transport/{island}/zones/{zoning}/jobs-district-check.csv",
+            data=config.get("data_root", "data"),
+            island=[i for i, c in config["transport_land"]["islands"].items() if c.get("district_od")],
+            zoning="h3-r8",
+        ),

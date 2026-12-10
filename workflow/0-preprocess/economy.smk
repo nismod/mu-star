@@ -1,29 +1,32 @@
-"""Spatial economic activity on the H3 grid.
+"""Jobs per H3 cell, from the economics workflow.
 
-STUB. The economics workflow (Bayesian downscaling of sectoral output, see
-docs/src/economics.md) should produce this file. The land transport analysis
-reads it as the jobs (destination) layer, through rules.economic_activity_h3.
+STUB on this branch. The real rules are on feat/econ-connections
+(workflow/0-preprocess/economy.smk there): they read the pinned BHM model
+run and share out 2022 census employment by section (Table CA3) by each
+cell's share of the section's modelled output. Take that version when the
+branches are merged; the rule name and output are the same.
 """
 
 
-rule economic_activity_h3:
+rule economic_jobs_h3:
     """
-    Sectoral economic output per H3 cell.
+    Jobs per H3 cell at the {zoning} resolution.
 
-    Output schema (wide): one row per cell.
-        h3_index   str, H3 cell id at the resolution in {zoning} (e.g. h3-r8)
-        gva_<sector>  float, output (GVA) of each ISIC section, one column per
-                   sector (e.g. gva_A, gva_C, ...), in the currency and year of
-                   the national accounts used as constraints
-        geometry   optional (cell polygon)
+    Output schema: one row per cell.
+        h3_index        str, H3 cell id at the {zoning} resolution (e.g. h3-r8)
+        jobs            float, jobs in all sections (2022 census employment)
+        output          float, modelled output in all sections (USD)
+        jobs_<section>  float, jobs in each ISIC section with modelled output
+                        (C to S; A, B, T and U have no jobs)
 
     Test with:
-    snakemake -c1 data/processed/economy/h3-r8/economic-activity.parquet
+    snakemake -c1 data/processed/economy/h3-r8/jobs.parquet
     """
     output:
-        activity="{data}/processed/economy/{zoning}/economic-activity.parquet",
+        jobs="{data}/processed/economy/{zoning}/jobs.parquet",
+        summary="{data}/processed/economy/{zoning}/jobs-by-section.csv",
     shell:
         """
-        echo "TODO: economic_activity_h3 is a stub; wire it to the economics workflow" >&2
+        echo "economic_jobs_h3 is a stub on this branch: merge feat/econ-connections" >&2
         exit 1
         """

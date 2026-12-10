@@ -10,7 +10,7 @@ per island):
     census CA27 district OD ─────────────────────────────────────┐ calibration / validation
     census zone table + Appendix II districts + boundaries ──┐   │
     WorldPop ────────────────────────────────────────────────┼─> residents per H3 cell ─┐
-    economic_activity_h3 (output by sector) ─────────────────┴─> jobs per H3 cell ──────┼─> zones {island}
+    economic_jobs_h3 (economy.smk) ──────────────────────────┴─> jobs per H3 cell ──────┼─> zones {island}
                                                                                         │
     roads ──> road network ──┬─> bus network ──┐                                        │
     bus stops/routes/times ──┘                 ├─> multimodal network (+ zone connectors)
@@ -195,31 +195,6 @@ rule transport_residents_h3:
         """
 
 
-rule transport_jobs_h3:
-    """
-    Turn the H3 economic activity layer (output by sector, wide) into jobs
-    per cell: output / output-per-worker by sector where the productivity
-    table is available. National; scaled per island in transport_zones.
-
-    Test with:
-    snakemake -c1 data/processed/transport/national/zones/h3-r8/jobs.parquet
-    """
-    input:
-        activity=rules.economic_activity_h3.output.activity,
-        output_per_worker=tl_optional_input("output_per_worker"),
-        script=f"{TL_SCRIPTS}/transport_jobs_h3.py",
-    output:
-        jobs=f"{TL_NATIONAL}/zones/{{zoning}}/jobs.parquet",
-    params:
-        output_per_worker=tl_flag("output-per-worker"),
-    shell:
-        """
-        python {input.script} --config {TL_CONFIG} --zoning {wildcards.zoning} \
-            --activity {input.activity} {params.output_per_worker} \
-            --output {output.jobs}
-        """
-
-
 # --- Zones (per island) --------------------------------------------------------------
 
 
@@ -235,7 +210,7 @@ rule transport_zones:
     """
     input:
         residents=rules.transport_residents_h3.output.residents,
-        jobs=rules.transport_jobs_h3.output.jobs,
+        jobs=rules.economic_jobs_h3.output.jobs,
         census_zones=rules.transport_census_zones.output.zones,
         script=f"{TL_SCRIPTS}/transport_zones.py",
     output:
@@ -473,6 +448,30 @@ def tl_district_od(wc):
     if TL_ISLANDS[wc.island].get("district_od"):
         return [rules.transport_census_district_od.output.od.format(data=wc.data)]
     return []
+
+
+rule transport_jobs_district_check:
+    """
+    Compare jobs per district (from the economics workflow, scaled in
+    transport_zones) with the census workplace totals (Table CA27 columns),
+    as shares. Districts outside jobs.district_check_tolerance are flagged
+    and printed as a warning. A check only: jobs are not adjusted. Islands
+    with district_od: true only (Mauritius).
+
+    Test with:
+    snakemake -c1 data/processed/transport/mauritius/zones/h3-r8/jobs-district-check.csv
+    """
+    input:
+        zones=rules.transport_zones.output.zones,
+        district_od=rules.transport_census_district_od.output.od,
+        script=f"{TL_SCRIPTS}/transport_jobs_district_check.py",
+    output:
+        check=f"{TL_ISLAND}/zones/{{zoning}}/jobs-district-check.csv",
+    shell:
+        """
+        python {input.script} --config {TL_CONFIG} --zones {input.zones} \
+            --district-od {input.district_od} --output {output.check}
+        """
 
 
 rule transport_radiation_od:

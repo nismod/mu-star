@@ -55,7 +55,7 @@ For each island there are four stages:
 census CA27 (district OD) ───────────────────────────────────────────────────────────┐ calibration + validation
 census CA1 + Appendix II-IV codes + boundaries ─┬─> WorldPop scaled ─> residents per H3 cell ─┐
 WorldPop ───────────────────────────────────────┘           └─> children per H3 cell ─────────┤
-economic_activity_h3 (output by sector) ──(output per worker)──> jobs per H3 cell ────────────┤
+economic_jobs_h3 (economics: census employment by output share) ─> jobs per H3 cell ──────────┤
 schools ──────────────────────────────────────────────────────────────────────────────────────┤
                                                                                   zones {island}
 roads ─> road network ─┬─> bus segments ─┬─> bus detours ─┐                                   │
@@ -76,7 +76,7 @@ road network ─> car base network ─> road skim ─> work OD, school OD <─�
 | Demand and network rules         | `workflow/0-preprocess/transport_land.smk`                             |
 | Assignment and criticality rules | `workflow/2-losses/transport_land.smk`                                 |
 | Inter-island rules               | `workflow/0-preprocess/transport_interisland.smk`                      |
-| Jobs layer (stub)                | `economic_activity_h3` in `workflow/0-preprocess/economy.smk`          |
+| Jobs layer                       | `economic_jobs_h3` in `workflow/0-preprocess/economy.smk`              |
 | Parameters                       | `config/transport/transport.yaml`                                      |
 | Scripts                          | next to the rule files                                                 |
 | Helpers                          | `src/transport/` (`census.py`, `costs.py`, `detours.py`, `fallback.py`, `fares.py`, `land.py`, `network.py`) |
@@ -134,8 +134,8 @@ In short:
   codes), area boundaries, Table CA27 (residence × workplace district), and
   children by area and age band. These are mostly transcribed from Volume
   VII.
-- *Population and jobs*: WorldPop, the H3 economic activity layer (mu-star),
-  and output per worker by sector.
+- *Population and jobs*: WorldPop, and jobs per H3 cell from the economics
+  workflow (mu-star).
 - *Schools* per island.
 - *Networks* per island: roads, bus stops, routes and stop sequences (with
   timings and fare stages), and the metro stations, lines, station order and
@@ -210,7 +210,23 @@ area containing its centre, which gives it a district and an island. Only
 one island's cells are kept, and its jobs are scaled to its employed
 residents.
 
-**Jobs.** For each cell, jobs = Σ over sectors of output / output per worker.
+**Jobs.** Jobs per cell come from the economics workflow (`economic_jobs_h3`;
+see the economics chapter). The 2022 census employment of each ISIC section
+(Table CA3) is shared out over cells by each cell's share of the section's
+modelled output, from a pinned run of the economic downscaling model.
+Sections A (agriculture), B (mining), T and U are not modelled, so they have
+no jobs. Scaling jobs to each island's employed residents spreads those
+workers over the other sections' locations.
+
+The census year (2022) is used for employment even though the model's
+output is for 2024. This keeps all of the demand side in one year: the
+residents, CA27 and the jobs.
+
+For Mauritius, jobs per district are compared with the census workplace
+totals (the CA27 columns), as shares, in `jobs-district-check.csv`
+(`transport_jobs_district_check`). Districts outside
+`jobs.district_check_tolerance` are flagged as a warning. Jobs are not
+adjusted to match.
 
 **Journeys to work: the radiation model.**
 
@@ -434,14 +450,14 @@ Mauritius is about 2,500 H3 resolution-8 cells.
 
 | Rule                                | Status                                                                     |
 | ----------------------------------- | -------------------------------------------------------------------------- |
-| `economic_activity_h3`              | **stub**: path and columns need checking                                   |
+| `economic_jobs_h3`                  | stub on this branch; written on `feat/econ-connections`                    |
 | `transport_census_zones`            | written (CA1 by name to Appendix II–IV codes); not run                     |
 | `transport_census_district_od`      | written; run on a mock CA27                                                |
 | `transport_scale_worldpop`          | written; not run                                                           |
 | `transport_residents_h3`            | written; not run                                                           |
-| `transport_jobs_h3`                 | written; not run                                                           |
 | `transport_school_children`         | draft (children table source TBC); not run                                 |
 | `transport_zones`                   | written; not run                                                           |
+| `transport_jobs_district_check`     | written; run on toy data                                                   |
 | `transport_road_network`            | written; run on toy data                                                   |
 | `transport_bus_network`             | draft (fare stages; road mapping without map matching); run on toy data    |
 | `transport_metro_network`           | draft (lines, journey-time checks); run on toy data, including no metro    |
@@ -497,8 +513,9 @@ transport script on the same toy network (generated by
 
 ### Open questions
 
-1. **Economic layer.** Who wires up `economic_activity_h3`? Are its path and
-   columns right?
+1. **Jobs.** Sections A and B have no jobs, because the economics model does
+   not predict them. Is that acceptable, or should agriculture be placed
+   (e.g. on cropland)?
 2. **Census areas.** Where do the area boundaries (Wards / VCAs, Rodrigues
    regions) come from? Does CA1 include Rodrigues, or is there a separate
    table? Which table gives total population and children by age band per
