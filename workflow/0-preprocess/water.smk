@@ -28,7 +28,7 @@ WATER_PREPROCESSED = [
     "water/supply/supply-zone-production-monthly.parquet",
     "water/supply/reservoir-levels-monthly.parquet",
     "water/supply/water-use-by-source-annual.parquet",
-    "land/land-cover-2024.geoparquet",
+    "land/esa-worldcover-2021-10m.tif",
 ]
 WATER_DIGEST = "{data}/incoming/Infrastructure/Water Demand/Digest_EnergyWater_Yr24_121125.xlsx"
 
@@ -243,15 +243,16 @@ rule preprocess_water_use_by_source:
 
 rule preprocess_land_cover:
     """
-    2024 land cover classes (cropland, tree, grassland, built up, water body, open
-    land), used to share agricultural water use between basins.
+    ESA WorldCover 2021 land cover classes at 10 m, used to share agricultural water
+    use between basins. Natural/LULC/MergedMU2024.shp is the same data vectorised,
+    with its class labels permuted, so it is not used.
 
     Test with:
-    snakemake -c1 data/processed/land/land-cover-2024.geoparquet
+    snakemake -c1 data/processed/land/esa-worldcover-2021-10m.tif
     """
     input:
-        "{data}/incoming/Natural/LULC/MergedMU2024.shp",
+        "{data}/incoming/Natural/Ecosystem Classification/ESA WorldCover 2021 clip(2).tiff",
     output:
-        "{data}/processed/land/land-cover-2024.geoparquet",
+        "{data}/processed/land/esa-worldcover-2021-10m.tif",
     shell:
         "python -m water.preprocess land-cover {input:q} {output:q}"

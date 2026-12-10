@@ -49,18 +49,26 @@ def effective_area_km2(dam, depth_m):
     return float(area)
 
 
-def land_share_by_basin(land_cover, land_class, basins, resolution_m=50):
-    """Share of one land cover class's area falling in each basin, from a raster count at ``resolution_m``."""
-    west, south, east, north = basins.total_bounds
-    width, height = int(np.ceil((east - west) / resolution_m)), int(np.ceil((north - south) / resolution_m))
-    transform = rasterio.transform.from_origin(west, north, resolution_m, resolution_m)
+def land_share_by_basin(land_cover_path, land_class, basins):
+    """Share of one land cover class's area falling in each basin, counted on the land cover grid.
+
+    Cells are weighted by their area, which shrinks with latitude in a geographic grid.
+    """
+    with rasterio.open(land_cover_path) as source:
+        classes, transform, crs = source.read(1), source.transform, source.crs
     labels = rasterio.features.rasterize(
-        ((geometry, i + 1) for i, geometry in enumerate(basins.geometry)), (height, width), transform=transform
+        ((geometry, i + 1) for i, geometry in enumerate(basins.to_crs(crs).geometry)),
+        classes.shape,
+        transform=transform,
     )
-    geometry = land_cover.loc[land_cover.land_cover.eq(land_class)].to_crs(basins.crs).geometry
-    mask = rasterio.features.rasterize(((g, 1) for g in geometry), (height, width), transform=transform)
-    counts = np.bincount(labels[mask == 1], minlength=len(basins) + 1)[1:]
-    return pd.Series(counts / counts.sum(), index=basins.index)
+    weight = np.ones(classes.shape)
+    if crs.is_geographic:
+        rows = np.arange(classes.shape[0]) + 0.5
+        latitude = (transform * (np.zeros_like(rows), rows))[1]
+        weight *= np.cos(np.radians(latitude))[:, None]
+    match = (classes == land_class) & (labels > 0)
+    area = np.bincount(labels[match], weights=weight[match], minlength=len(basins) + 1)[1:]
+    return pd.Series(area / area.sum(), index=basins.index)
 
 
 def non_potable_demand(settings, use_by_source, land_share, dates):
@@ -140,7 +148,7 @@ def build(data, output, settings_path):
         names=["zone", "date"],
     ).rename(columns={"surface_water_m3": "surface_m3"})
     land_share = land_share_by_basin(
-        gpd.read_parquet(paths["land_cover"]),
+        paths["land_cover"],
         network["non_potable"]["agricultural_land_class"],
         basins,
     )

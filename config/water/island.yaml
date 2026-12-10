@@ -183,13 +183,11 @@ transfers:
 #   24 Mm3 capacity), drawing on Midlands through the feeder canal; La Ferme 17 Mm3 (its
 #   whole yield). Mare Longue's irrigation via Tamarind Falls and Magenta is not separated.
 # - River volumes are shared between zones by agricultural land in each zone's basins, and
-#   drawn from those basins' rivers after environmental flows and potable supply. The land
-#   cover layer's "Water Body" class (1,002 km2, covering the cane-growing plains) is taken
-#   as agricultural land; its "Open Land" class (17 km2) lies on the reservoirs. The class
-#   labels appear shuffled in the source.
+#   drawn from those basins' rivers after environmental flows and potable supply.
+#   Agricultural land is ESA WorldCover 2021 cropland (class 40, 389 km2).
 non_potable:
   uses: [agricultural, industrial]
-  agricultural_land_class: water_body
+  agricultural_land_class: 40  # ESA WorldCover cropland
   reservoirs:
     la_nicoliere_reservoir: {zone: dws_north, yield_mm3_per_year: 47.0}
     la_ferme: {zone: lower_maw, yield_mm3_per_year: 17.0}
@@ -211,4 +209,4 @@ sources:
   treatment_plants: processed/asset/water/potable/treatment-plants.geoparquet
   supply_zone_production: processed/water/supply/supply-zone-production-monthly.parquet
   water_use: processed/water/supply/water-use-by-source-annual.parquet
-  land_cover: processed/land/land-cover-2024.geoparquet
+  land_cover: processed/land/esa-worldcover-2021-10m.tif

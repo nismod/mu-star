@@ -24,7 +24,7 @@ Later water rules read only these files.
 | `water/supply/supply-zone-production-monthly.parquet` | Monthly surface and borehole production (m³) by `supply_zone` | Water Statistics Digest 2024, Table 40 |
 | `water/supply/reservoir-levels-monthly.parquet` | Monthly mean, minimum and maximum level (% of capacity) by reservoir | Water Statistics Digest 2024, Table 39 |
 | `water/supply/water-use-by-source-annual.parquet` | Annual use (Mm³) by sector (domestic, industrial, agricultural, hydropower) and source (river offtakes, reservoirs, groundwater, treated wastewater) | Water Statistics Digest 2024, Table 33 |
-| `land/land-cover-2024.geoparquet` | 2024 land cover, one multipolygon per class (class labels as in the source; see island model decision D14) | `Natural/LULC/MergedMU2024.shp` |
+| `land/esa-worldcover-2021-10m.tif` | ESA WorldCover 2021 land cover at 10 m, Cloud Optimized GeoTIFF with ESA class codes (10 tree cover, 20 shrubland, 30 grassland, 40 cropland, 50 built-up, 60 bare, 80 permanent water, 90 herbaceous wetland, 95 mangroves). `Natural/LULC/MergedMU2024.shp` is the same data vectorised with its class labels permuted, so it is not used. | `Natural/Ecosystem Classification/ESA WorldCover 2021 clip(2).tiff` |
 
 ## Catchment inflow method
 
@@ -226,15 +226,15 @@ per case, `outages.csv` and `storage-validation.csv`. The report in
 - annual use by source against Digest Table 33;
 - the outage ranking.
 
-In the baseline, 5.6% of potable demand is unserved, mostly in North
-(12.8%), where La Nicoliere WTP is at capacity in most months. Compared
+In the baseline, 5.5% of potable demand is unserved, mostly in North
+(14.0%), where La Nicoliere WTP is at capacity in most months. Compared
 with Digest Table 33 for 2021–2024, the model:
 
 - draws 27% too little potable water from reservoirs;
-- draws 26% too much from rivers;
-- meets 89% of the recorded non-potable use from reservoirs;
-- meets 65% of the recorded non-potable use from rivers.
+- draws 27% too much from rivers;
+- meets 87% of the recorded non-potable use from reservoirs;
+- meets 66% of the recorded non-potable use from rivers.
 
-Modelled storage tracks observed levels poorly (monthly correlation −0.04
+Modelled storage tracks observed levels poorly (monthly correlation −0.12
 to 0.47), as expected from SWIO's seasonal timing. Treat outage results as
 tests of the model's structure, not estimates of risk.

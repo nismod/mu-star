@@ -1,6 +1,8 @@
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 import pytest
+import rasterio
 from shapely.geometry import box
 
 from water.island import effective_area_km2, land_share_by_basin, non_potable_demand, run_case
@@ -106,14 +108,15 @@ def test_non_potable_demand_splits_reservoir_and_river_volumes():
     assert monthly.rivers_north.iloc[1] / monthly.rivers_north.iloc[0] == pytest.approx(28 / 31)
 
 
-def test_land_share_counts_class_area_by_basin():
+def test_land_share_counts_class_area_by_basin(tmp_path):
     basins = gpd.GeoDataFrame(
         {"basin_id": ["A", "B"]}, geometry=[box(0, 0, 1000, 1000), box(1000, 0, 2000, 1000)], crs="EPSG:32740"
     ).set_index("basin_id")
-    land = gpd.GeoDataFrame(
-        {"land_cover": ["water_body", "tree"]},
-        geometry=[box(0, 0, 1500, 1000), box(1500, 0, 2000, 1000)],
-        crs="EPSG:32740",
-    )
-    share = land_share_by_basin(land, "water_body", basins)
-    assert share.to_dict() == pytest.approx({"A": 2 / 3, "B": 1 / 3}, abs=0.01)
+    classes = np.full((10, 20), 10, dtype="uint8")
+    classes[:, :15] = 40
+    path = tmp_path / "land.tif"
+    profile = {"driver": "GTiff", "width": 20, "height": 10, "count": 1, "dtype": "uint8", "crs": "EPSG:32740"}
+    with rasterio.open(path, "w", transform=rasterio.transform.from_origin(0, 1000, 100, 100), **profile) as dst:
+        dst.write(classes, 1)
+    share = land_share_by_basin(path, 40, basins)
+    assert share.to_dict() == pytest.approx({"A": 2 / 3, "B": 1 / 3})

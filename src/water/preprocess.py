@@ -278,10 +278,21 @@ def water_use_by_source(source, output):
 
 
 def land_cover(source, output):
-    """Land cover classes for 2024 (MergedMU2024), one multipolygon per class, in the national CRS."""
-    frame = gpd.read_file(source).to_crs(NATIONAL_CRS).rename(columns={"Field": "land_cover"})
-    frame["land_cover"] = frame.land_cover.str.lower().str.replace(" ", "_")
-    frame[["land_cover", "geometry"]].to_parquet(output)
+    """Copy ESA WorldCover 2021 land cover classes as a compressed Cloud Optimized GeoTIFF.
+
+    The grid and class codes are unchanged (10 tree cover, 20 shrubland, 30 grassland,
+    40 cropland, 50 built-up, 60 bare, 80 permanent water, 90 herbaceous wetland,
+    95 mangroves; 0 no data). Overviews take the most common class.
+    """
+    output.parent.mkdir(parents=True, exist_ok=True)
+    rasterio.shutil.copy(
+        source,
+        output,
+        driver="COG",
+        COMPRESS="DEFLATE",
+        NUM_THREADS="ALL_CPUS",
+        OVERVIEW_RESAMPLING="MODE",
+    )
 
 
 def water_assets(reservoirs, treatment_plants, wastewater_plants, outputs):
