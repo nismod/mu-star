@@ -8,8 +8,11 @@ Later water rules read only these files.
 
 | Processed file | Contents | Incoming source |
 |---|---|---|
-| `asset/water/potable/reservoirs.geoparquet` | Reservoirs with `capacity_m3`, `max_surface_area_km2` and purposes | Reservoirs and Dams register |
-| `asset/water/potable/treatment-plants.geoparquet` | Water treatment plants with `capacity_m3_per_day` and the zones served | Water Treatment Plant layer |
+| `asset/water/potable/reservoirs.geoparquet` | Reservoirs with register `id`, `capacity_m3`, `max_surface_area_km2`, purposes, and WRU local catchment areas, regulated yields and feeder inflows with their sources | `Reservoirs and Dams 20261210/reservoirs.gpkg` snapshot |
+| `asset/water/potable/treatment-plants.geoparquet` | Water treatment plants with register `id`, current and proposed `capacity_m3_per_day` with sources, and the zones served | `Water Treatment Plant 20261210/wtp.gpkg` snapshot |
+| `water/network/zones.geoparquet` | The six supply zones with label, Digest name, CWA zone code and position (length-weighted centroid of the zone's pipes) | `Water Supply Network 20261210/zones.csv` and the CWA zone pipe files |
+| `water/network/basin-zones.parquet` | Each basin's share of each zone's pipe length, and in-use service reservoirs by zone code. The pipes themselves are not written out. | CWA zone pipe files and `CWA GIS/nsld_reservoir.gpkg` |
+| `water/network/plant-intakes.parquet`, `plant-zones.parquet`, `transfers.parquet`, `non-potable-reservoirs.parquet` | Curated links by register id, with `source`, `notes` and `decision` columns, validated against the registers, basins and Digest zones | `Water Supply Network 20261210/` CSVs |
 | `asset/water/waste/treatment-plants.geoparquet` | Wastewater treatment plants with capacity and discharge | Wastewater Treatment Plant layer |
 | `terrain/lidar-dem-2021-1m.tif` | 1 m LiDAR DEM as a Cloud Optimized GeoTIFF | `Natural/DEM/MNT_2021.tif` |
 | `water/basins.geoparquet` | The 25 lettered river basins, `basin_id` and `area_km2` | `processed_basins/aggregated_basins.gpkg` |
@@ -28,7 +31,7 @@ Later water rules read only these files.
 
 ## Catchment inflow method
 
-Inflows for all 25 basins and the Port Louis pilot use SWIO runoff from the
+Inflows for all 25 basins use SWIO runoff from the
 Tang et al. ERA5-driven WRF grid. Its seasonal cycle does not match
 observations over Mauritius (see [SWIO diagnostics](#swio-diagnostics)).
 It is used anyway because it is the only long, consistent, island-wide
@@ -41,10 +44,9 @@ weights each cell by its overlap with the drainage area. The
 stores runoff depth from a single surface step. Divide by the archive's
 6-second WRF step, assuming the surface scheme runs every step, and treat
 each sample as the mean rate for the three-hour output interval. Convert
-the resulting depths to cubic metres and sum complete months. For the pilot,
-split each source basin's volume between the modeled reservoir catchment and
-the residual river catchment by drainage area. This conserves total basin
-inflow and avoids counting Bagatelle's tributaries twice.
+the resulting depths to cubic metres and sum complete months. The island
+model splits each basin's volume between its reservoirs' effective catchments
+and the residual river by area, which conserves total basin inflow.
 
 Compare the resulting monthly volumes with HDB and GRDC over each station's
 available overlap. Integrate SWIO runoff over each station's own drainage
@@ -138,8 +140,7 @@ Surface runoff (`SFROFF`) makes up almost all SWIO runoff over Mauritius.
 Subsurface runoff is less than 1% of the total. Reservoirs are assigned to
 basins by location, because the register's basin field is sometimes
 ambiguous. For example, Midlands is recorded as "A or Z" but lies in basin E,
-and Mare aux Vacoas as "S/J" but lies in J. The pilot's basins A, E and W
-reproduce these totals exactly.
+and Mare aux Vacoas as "S/J" but lies in J.
 
 A representative unregulated gauge can provide a direct inflow series if
 needed. For an ungauged site requiring an observational estimate, select a
@@ -156,58 +157,34 @@ templates can be copied to `Infrastructure/Water Demand/links/` in incoming
 data. The donor row identifies the target basin, selected station and method
 (`area_scaled`), with both drainage areas in km². An outlet row associates
 the modeled outlet node with the station chosen for comparison. These tables
-support review of choices before extending beyond the pilot.
-
-## Port Louis pilot
-
-Run `snakemake --cores 1 water_port_louis` from the repository root with the
-project environment active. [The pilot configuration](../../config/water/port_louis.yaml)
-selects November 2023–October 2024, the Port Louis zone in Basin X, and the
-documented upstream supply paths. Reservoir catchment areas and the Midlands
-feeder design capacity come from the [Water Resources Unit reservoir descriptions](https://publicutilities.govmu.org/Pages/Water%20Sector/WRU.aspx).
-
-Observed storage comes from the seven reservoirs with monthly levels in the
-2024 Water Statistics Digest. They are Mare aux Vacoas, La Ferme, Mare Longue,
-La Nicoliere, Piton du Milieu, Midlands Dam (2015–2024) and Bagatelle Dam
-(2020–2024). Storage for other reservoirs is not observed.
-
-The workflow reads only processed data. It writes model inputs to
-`data/results/water/port-louis/inputs/` and model outputs to
-`data/results/water/port-louis/outputs/`. The 2024 Water Statistics
-Digest supplies dated zone production and reservoir monthly mean levels.
-The October 2023 means initialise reservoir storage. The storage comparison
-uses the mean of model opening and closing volumes as a monthly mean proxy.
-
-Pywr uses plant nameplate capacities as upper bounds, with no fixed share of
-zone demand for individual plants. Borehole volumes supply the zone
-independently. The river outlets reserve Pastor VMF targets computed from
-the 1991–2024 calendar-month flow climatology. The model replays the same
-year with each plant or reservoir isolated for the month of lowest combined
-source runoff. Isolated reservoirs retain their contents. New local runoff
-bypasses them to the downstream reach, and storage returns to service the
-following month.
+support review of donor and outlet choices.
 
 ## Island water supply model
 
 `snakemake --cores 1 water_island` builds, runs and reports a monthly Pywr
 allocation for the whole island. It runs from February 2020 to December 2024
-with SWIO inflows for all 25 basins. Settings are in
-[the island configuration](../../config/water/island.yaml). Choices the data
+with SWIO inflows for all 25 basins. The model is built from processed data:
+the reservoir and plant registers, the curated supply network tables and the
+basin shares derived from CWA pipes (see the table above). [The island
+configuration](../../config/water/island.yaml) holds only model parameters.
+`snakemake --cores 1 data/results/water/hydrology/reservoir-catchments.geoparquet`
+delineates each reservoir's local catchment from the DEM. Choices the data
 do not settle, and proposed plant capacity revisions, are listed for review
 in [Island model decisions](water/island-model-decisions.md).
 
 The network has:
 
-- seven reservoirs with Digest levels (Mare aux Vacoas, Mare Longue, Piton
-  du Milieu, Midlands, La Nicoliere, Bagatelle, La Ferme);
-- eight treatment plants;
-- the La Nicoliere feeder canal, fed by Midlands and the Grand River South
-  East;
-- six supply zones.
+- every registered reservoir with Digest levels: seven (Mare aux Vacoas,
+  Mare Longue, Piton du Milieu, Midlands, La Nicoliere, Bagatelle, La Ferme);
+- every registered treatment plant: eight;
+- the transfers in `transfers.csv`: the La Nicoliere feeder canal, fed by
+  Midlands and the Grand River South East;
+- the six supply zones in `zones.csv`.
 
 Potable demand is each zone's production recorded in the Digest. Each zone
-may also draw potable water from nearby basin rivers, standing in for
-intakes the register does not name. Non-potable (agricultural and
+may also draw potable water from rivers in basins where it holds at least 20%
+of the pipe length. These unlisted intakes stand in for intakes the register
+does not name, and are capped at 75,000 m³/day in total. Non-potable (agricultural and
 industrial) demand comes from Digest Table 33. It is drawn from La
 Nicoliere and La Ferme and from each zone's basin rivers. Pastor VMF targets
 at every basin outlet take priority over all supply, and potable supply
@@ -224,17 +201,21 @@ per case, `outages.csv` and `storage-validation.csv`. The report in
 - potable and non-potable supply to each zone by source;
 - basin outlet flows against environmental flow targets;
 - annual use by source against Digest Table 33;
-- the outage ranking.
+- the outage ranking;
+- the feeder canal against its HDB canal gauge (E008A, 1999–2010).
 
-In the baseline, 5.5% of potable demand is unserved, mostly in North
-(14.0%), where La Nicoliere WTP is at capacity in most months. Compared
+In the baseline, 13.9% of potable demand is unserved, with some shortfall in
+every month. Most falls in North (25%), East (21%) and Upper Plaines Wilhems
+(20%). The unlisted intake cap drives this: without it, 5.5% was unserved
+(decision D17). La Nicoliere WTP is at capacity in 57 of 59 months. Compared
 with Digest Table 33 for 2021–2024, the model:
 
-- draws 27% too little potable water from reservoirs;
-- draws 27% too much from rivers;
-- meets 87% of the recorded non-potable use from reservoirs;
-- meets 66% of the recorded non-potable use from rivers.
+- draws 24% too little potable water from reservoirs;
+- draws 26% too little from rivers;
+- meets 84% of the recorded non-potable use from reservoirs;
+- meets 72% of the recorded non-potable use from rivers.
 
-Modelled storage tracks observed levels poorly (monthly correlation −0.12
-to 0.47), as expected from SWIO's seasonal timing. Treat outage results as
+The feeder canal carries 60 Mm³/yr, against 53 Mm³/yr gauged in 1999–2010.
+Modelled storage tracks observed levels poorly (monthly correlation −0.01
+to 0.51), as expected from SWIO's seasonal timing. Treat outage results as
 tests of the model's structure, not estimates of risk.
