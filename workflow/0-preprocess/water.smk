@@ -11,6 +11,18 @@ snakemake -c1 preprocess_water
 
 import glob
 
+# Must match the outputs of water.supply_network.build.
+SUPPLY_NETWORK_TABLES = [
+    "zones.geoparquet",
+    "basin-zones.parquet",
+    "plant-intakes.parquet",
+    "plant-zones.parquet",
+    "transfers.parquet",
+    "non-potable-reservoirs.parquet",
+]
+SUPPLY_NETWORK_FOLDER = "{data}/incoming/Infrastructure/Water Supply Network 20261210"
+PIPES_FOLDER = "{data}/incoming/Infrastructure/Pipelines"
+
 WATER_PREPROCESSED = [
     "asset/water/potable/reservoirs.geoparquet",
     "asset/water/potable/treatment-plants.geoparquet",
@@ -29,6 +41,7 @@ WATER_PREPROCESSED = [
     "water/supply/reservoir-levels-monthly.parquet",
     "water/supply/water-use-by-source-annual.parquet",
     "land/esa-worldcover-2021-10m.tif",
+    *[f"water/network/{table}" for table in SUPPLY_NETWORK_TABLES],
 ]
 WATER_DIGEST = "{data}/incoming/Infrastructure/Water Demand/Digest_EnergyWater_Yr24_121125.xlsx"
 
@@ -47,14 +60,16 @@ rule preprocess_water:
 rule preprocess_water_assets:
     """
     Water supply and wastewater asset layers with clear attribute names, an
-    asset_type and an id field.
+    asset_type and an id field. Reservoirs and treatment plants come from the
+    20261210 snapshots, which add hydrology, current capacities and sources (see
+    each snapshot's README.md).
 
     Test with:
     snakemake -c1 data/processed/asset/water/potable/treatment-plants.geoparquet
     """
     input:
-        reservoirs = "{data}/incoming/Infrastructure/Reservoirs and Dams/Reservoirs and Dams/reservoirs.gpkg",
-        treatment_plants = "{data}/incoming/Infrastructure/Water Treatment Plant/wtp.gpkg",
+        reservoirs = "{data}/incoming/Infrastructure/Reservoirs and Dams/Reservoirs and Dams 20261210/reservoirs.gpkg",
+        treatment_plants = "{data}/incoming/Infrastructure/Water Treatment Plant 20261210/wtp.gpkg",
         wastewater_plants = "{data}/incoming/Infrastructure/Wastewater Treatment Plant/wwtp.gpkg",
     output:
         reservoirs = "{data}/processed/asset/water/potable/reservoirs.geoparquet",
@@ -256,3 +271,38 @@ rule preprocess_land_cover:
         "{data}/processed/land/esa-worldcover-2021-10m.tif",
     shell:
         "python -m water.preprocess land-cover {input:q} {output:q}"
+
+
+rule preprocess_supply_network:
+    """
+    Validated supply network links (zones, plant intakes, plants to zones,
+    transfers, non-potable reservoirs) from the curated snapshot, and each
+    basin's share of each supply zone, from the length of each zone's pipe
+    network inside it. The pipes are read only to derive these shares and zone
+    positions; they are not written out.
+
+    Test with:
+    snakemake -c1 data/processed/water/network/basin-zones.parquet
+    """
+    input:
+        network=[f"{SUPPLY_NETWORK_FOLDER}/{f}" for f in [
+            "zones.csv", "plant-intakes.csv", "plant-zones.csv", "transfers.csv", "non-potable-reservoirs.csv",
+        ]],
+        pipes=[f"{PIPES_FOLDER}/nsld_{zone}_pipes_wgs84.geojson" for zone in ["pl", "north", "east", "south", "mavu", "mavl"]],
+        service_reservoirs="{data}/incoming/Infrastructure/CWA GIS/nsld_reservoir.gpkg",
+        reservoirs="{data}/processed/asset/water/potable/reservoirs.geoparquet",
+        plants="{data}/processed/asset/water/potable/treatment-plants.geoparquet",
+        basins="{data}/processed/water/basins.geoparquet",
+        production="{data}/processed/water/supply/supply-zone-production-monthly.parquet",
+        code="src/water/supply_network.py",
+    output:
+        [f"{{data}}/processed/water/network/{table}" for table in SUPPLY_NETWORK_TABLES],
+    params:
+        network=SUPPLY_NETWORK_FOLDER,
+        pipes=PIPES_FOLDER,
+        output="{data}/processed/water/network",
+    shell:
+        """
+        python -m water.supply_network {params.network:q} {params.pipes:q} {input.service_reservoirs:q} \
+            {input.reservoirs:q} {input.plants:q} {input.basins:q} {input.production:q} {params.output:q}
+        """
