@@ -1,0 +1,508 @@
+# Settings for the land transport (journey-to-work) analysis, and the
+# inter-island (air and sea) flow estimation.
+#
+# Rules: workflow/0-preprocess/transport_land.smk (zones, networks, OD),
+#        workflow/2-losses/transport_land.smk (baseline assignment, criticality),
+#        workflow/0-preprocess/transport_interisland.smk (air and ferry links).
+# Docs:  docs/src/infrastructure-transport.md
+#
+# File paths are relative to the data root (the {data} wildcard, normally `data/`).
+#
+# DRAFT: values marked TODO are placeholders to be agreed or sourced.
+# Sources for the transport parameters are summarised in the docs.
+
+transport_land:
+  # Metric CRS for lengths, buffers and nearest-neighbour searches.
+  # EPSG:32740 is WGS 84 / UTM zone 40S (covers Mauritius and Rodrigues).
+  crs_metric: "EPSG:32740"
+
+  # --- Islands (the {island} wildcard) -------------------------------------------
+  # Each island is a separate study area. There are no land commutes between
+  # islands (inter-island air and sea flows are estimated separately).
+  islands:
+    mauritius:
+      # First digit of the 2022 census geographical code (Methodology Report s3.4).
+      census_island_code: "1"
+      # Validate / calibrate against census Table CA27 (district to district).
+      district_od: true
+      inputs:
+        roads: incoming/Infrastructure/Transport/mauritius/road/roads.gpkg
+        bus_stops: incoming/Infrastructure/Transport/mauritius/bus/bus_stops.gpkg
+        bus_routes: incoming/Infrastructure/Transport/mauritius/bus/bus_routes.gpkg
+        bus_route_stops: incoming/Infrastructure/Transport/mauritius/bus/bus_route_stops.csv
+        metro_stations: incoming/Infrastructure/Transport/mauritius/metro/metro_stations.gpkg
+        metro_lines: incoming/Infrastructure/Transport/mauritius/metro/metro_lines.gpkg
+        metro_line_stations: incoming/Infrastructure/Transport/mauritius/metro/metro_line_stations.csv
+        # Station-to-station fare stage matrix (operator's conditions of
+        # travel): from_station, to_station, stage. Optional (reporting only).
+        metro_fare_stages: incoming/Infrastructure/Transport/mauritius/metro/metro_fare_stages.csv
+        # Schools: see `school` below.
+        schools: incoming/Education/mauritius/schools.gpkg
+    rodrigues:
+      # Census island codes: 1 Mauritius, 2 Rodrigues, 3 Agalega.
+      census_island_code: "2"
+      # CA27 has Rodrigues only as a workplace column for Mauritius residents,
+      # so there is nothing to validate against here.
+      district_od: false
+      # Settings that differ from the national ones. No ridership figures for
+      # Rodrigues: fixed shares by distance, with much walking and cycling on
+      # short trips (bus routes and fares exist). TODO: values.
+      overrides:
+        mode_split:
+          method: bands
+          bands:
+            - {max_km: 2,    walk: 0.45, cycle: 0.15, car: 0.20, bus: 0.20, metro: 0.0}
+            - {max_km: 5,    walk: 0.10, cycle: 0.15, car: 0.35, bus: 0.40, metro: 0.0}
+            - {max_km: 1000, walk: 0.00, cycle: 0.05, car: 0.45, bus: 0.50, metro: 0.0}
+      inputs:
+        roads: incoming/Infrastructure/Transport/rodrigues/road/roads.gpkg
+        bus_stops: incoming/Infrastructure/Transport/rodrigues/bus/bus_stops.gpkg
+        bus_routes: incoming/Infrastructure/Transport/rodrigues/bus/bus_routes.gpkg
+        bus_route_stops: incoming/Infrastructure/Transport/rodrigues/bus/bus_route_stops.csv
+        # No metro on Rodrigues.
+        metro_stations: null
+        metro_lines: null
+        metro_line_stations: null
+        metro_fare_stages: null
+        schools: incoming/Education/rodrigues/schools.gpkg
+
+  # --- National inputs (schemas: docs/src/infrastructure-transport.md) ----------
+  inputs:
+    # 2022 Housing and Population Census (reference date 3 July 2022),
+    # Volume VII: Economic Characteristics. Census areas ("zones" here) are
+    # Municipal Wards and Village Council Areas on Mauritius, and the six
+    # census regions of Rodrigues.
+    #
+    # Table CA1 (printed pp. 1-30): employment and activity status by area.
+    # Area names are printed in the rows (no codes); the first page has the
+    # national and district aggregates. Transcribed to a CSV with columns:
+    #   district (the section heading the row is printed under, or blank),
+    #   area_name, row_type (aggregate | area), employed (Currently active ->
+    #   Employed), and optionally population_16_plus.
+    census_table: incoming/Socio-economic/Census/2022/CA1-employment-by-area.csv
+    census_columns:     # map transcription headers to our names
+      area_name: area_name
+      district_name: district
+      row_type: row_type
+      employed_residents: employed  # aged 16+, includes informal work
+      # Total population (all ages), from Volume II Table D2. If null, employed
+      # residents are spread over each area by the WorldPop pattern instead.
+      population: population
+    # Official 4-digit codes and names, by district: Appendix II (pp. 474-476)
+    # for Mauritius, Appendices III-IV (pp. 477-478) for the Rodrigues regions
+    # and their localities. Columns: zone_id (code), zone_name, district_code.
+    # Areas are matched to codes by name within their district (accents,
+    # case and punctuation ignored); name_overrides fixes the rest.
+    census_zone_codes: incoming/Socio-economic/Census/2022/appendix-ii-iv-area-codes.csv
+    census_name_overrides: {}  # "printed name|district": "code"
+    # Boundaries of the Municipal Wards / Village Council Areas and Rodrigues
+    # regions, with the 4-digit code. TODO: source.
+    census_boundaries: incoming/Socio-economic/Census/2022/census-areas.gpkg
+    census_boundaries_zone_id: zone_id
+    # OpenStreetMap does not map two tabulated areas, Vacoas-Phoenix Wards 5
+    # and 6 West (codes 1735, 1736). If true, the unmapped part of the town is
+    # split between them by a straight line in proportion to their populations
+    # (flagged "approximate" in geometry_source). If false, the census zones
+    # rule fails until OSM has the two wards or boundaries are provided.
+    open_census_approximate_residuals: true
+    worldpop: incoming/Population/WorldPop/mus_ppp_2022_constrained.tif  # TODO: product / year
+
+    # Census Table CA27 (Volume VII, p. 347 onwards; district breakdown from
+    # p. 349): employed population by district of residence (rows) and district
+    # of workplace (columns), with sex and age breakdowns. Transcribed from the
+    # PDF to a CSV with one row per residence district x sex x age group.
+    census_district_od: incoming/Socio-economic/Census/2022/CA27-residence-by-workplace-district.csv
+    census_district_od_layout:
+      residence_column: residence_district
+      sex_column: sex
+      sex_value: Both sexes
+      age_column: age_group    # null if the transcription has all ages only
+      age_value: All ages      # TODO: the label used for the all-ages rows
+      # Workplace columns that are not Mauritius districts. They are kept in
+      # the summary (auditable), not used as OD targets.
+      other_workplaces: [Not stated, Rodrigues and Outer Islands, Outside Mauritius]
+      drop: [Total]  # total columns / rows
+
+    # The H3 economic activity layer is produced by a mu-star rule
+    # (economic_activity_h3, currently a stub), not given as a path here. It is
+    # wide: one row per cell, one column of output per sector.
+    economic_activity_columns:
+      cell: h3_index
+      # Sector output columns: every column starting with this prefix
+      # (the rest of the name is the sector code, e.g. "gva_C").
+      sector_prefix: "gva_"
+    # Sectoral productivity, output per worker, to turn output into jobs.
+    # Columns: sector, output_per_worker (same currency and year as the
+    # activity layer). TODO: build from Statistics Mauritius national accounts
+    # and employment by industry. If the file is missing, output is used as
+    # relative attractiveness only.
+    output_per_worker: incoming/Socio-economic/GDP/output-per-worker-by-sector.csv
+
+  # 2022 census district codes (second digit of the geographical code) and the
+  # names used in CA27.
+  districts:
+    "11": Port Louis
+    "12": Pamplemousses
+    "13": Rivière du Rempart
+    "14": Flacq
+    "15": Grand Port
+    "16": Savanne
+    "17": Plaines Wilhems
+    "18": Moka
+    "19": Black River
+
+  # --- Population ------------------------------------------------------------
+  population:
+    # How WorldPop is used. "scale" multiplies each pixel so that every census
+    # zone matches its official total. "check" only reports the comparison and
+    # leaves WorldPop untouched (we would not normally use this).
+    worldpop_mode: scale
+    # Flag census zones where WorldPop and the census disagree by more than this
+    # (ratio of census to WorldPop, outside [1/x, x]).
+    check_ratio_tolerance: 1.5
+
+  # --- Jobs (destination mass) -------------------------------------------------
+  jobs:
+    # Scale total jobs to equal total employed residents (closed-island assumption).
+    scale_to_employed_residents: true
+    # Column of the output-per-worker table to divide by. The adjusted column
+    # leaves out value added that has few or no workers behind it: global
+    # business companies (sections G, K, M) and the imputed rent of
+    # owner-occupied dwellings (about 78% of section L).
+    output_per_worker_column: output_per_worker_adjusted
+    # ISIC sections to leave out of commuting destinations, e.g. A (agriculture)
+    # if those workers mostly live on site. TODO: agree.
+    exclude_sectors: []
+
+  # --- OD estimation: radiation model -----------------------------------------
+  radiation:
+    # Settings used when there is no calibration (e.g. Rodrigues), and the
+    # fallback if calibration is off.
+    impedance: time_min       # rank destinations by free-flow road time, or "length_km"
+    max_impedance: 120        # no destinations beyond this (impedance units)
+    origin_mass: employed_residents  # or "jobs"; see the docs
+    # Trips may stay within their own cell (the model decides how many), at
+    # the mean travel time within a cell: 0.83 x the H3 cell circumradius, at
+    # connectors.car_speed_kph (or in km for length_km).
+    include_self: true
+    # Scale parameter of the extended radiation model (Yang et al. 2014).
+    # null = the original, parameter-free model. Smaller values give longer
+    # trips; the paper finds values near zero for zones under about 10 km.
+    alpha: null
+    # "row": every employed resident makes exactly one trip (incl. within-cell).
+    normalisation: row
+    # Drop OD pairs below this many trips. The dropped trips are spread back
+    # over each origin's remaining pairs.
+    min_trips: 0.5
+
+    # Calibration against CA27 (islands with district_od: true): every
+    # combination below is scored by fit to the district-to-district table, and
+    # the best is used. The original model only depends on the ranking of
+    # destinations, so its choices are limited (impedance, cut-off, origin
+    # mass, trips within a cell). alpha adds a continuous parameter.
+    calibration:
+      enabled: true
+      impedance: [time_min, length_km]
+      max_impedance:
+        time_min: [30, 45, 60, 90, 120]
+        length_km: [10, 20, 30, 50, 80]
+      origin_mass: [employed_residents, jobs]
+      include_self: [true, false]
+      alpha: [null, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0]
+      # "cpc_shares": common part of commuters after scaling CA27 to the
+      # modelled total (fits the pattern, not the total); or "cpc", "r2".
+      metric: cpc_shares
+    # After calibration: "validate" (compare with CA27 only) or "constrain"
+    # (scale the cell OD to the CA27 district totals; heavier-handed fallback).
+    district_od: validate
+    # For "constrain": "ipf" keeps each cell's trip production; "block"
+    # matches the district totals exactly.
+    district_od_method: ipf
+
+  # --- Mode split (no mode-choice data; fixed shares) -------------------------
+  # Modes: car, bus, metro are assigned to the network; walk and cycle are
+  # active modes, counted but not assigned.
+  mode_split:
+    # "ridership": bus and metro shares are derived from daily boardings (below);
+    #   walk share as given; car takes the rest. (Mauritius)
+    # "shares": use `shares` as given, for every OD pair.
+    # "bands": shares by road distance band (`bands`). (Rodrigues)
+    method: ridership
+    shares: {walk: 0.10, cycle: 0.0, car: 0.50, bus: 0.35, metro: 0.05}
+    bands: []
+    ridership:
+      # Reported approximations (different periods and day types):
+      # bus ~412,000-425,000/day (June 2026 parliamentary estimate);
+      # metro 35,000-36,000/day (July 2026), 42,000 recorded weekday (FY2024/25).
+      # Sensitivity: bus 410,000-425,000; metro 35,000-42,000.
+      boardings_per_day: {bus: 412000, metro: 36000}
+      # Share of boardings that are journeys to or from work. Unknown (no
+      # survey): an uncalibrated parameter for sensitivity runs. TODO.
+      commute_fraction: {bus: 0.5, metro: 0.5}
+      # Boardings per one-way journey (transfers count twice). TODO.
+      boardings_per_journey: {bus: 1.2, metro: 1.1}
+      # One-way commuting journeys per commuter per day (out and back).
+      journeys_per_commuter: 2
+    # Walk share of commuting trips between cells (within-cell trips are not
+    # assigned to the network in any case). TODO.
+    walk_share: 0.05
+    # The metro share applies only where both ends have a station within
+    # connectors.metro_walk_max_km. Elsewhere it goes to this mode.
+    metro_fallback: bus
+    # What happens to bus or metro demand that does not fit within capacity:
+    # "unserved" (report it) or "car" (reassign it to the road network).
+    pt_overflow: unserved
+
+  # --- Assignment period and units ---------------------------------------------
+  period:
+    # Flows are persons. Daily one-way commuting trips are reduced to the
+    # modelled peak period by this factor.
+    peak_period_share: 0.6
+    peak_period_hours: 2.0
+    car_occupancy: 1.3  # persons per vehicle, to compare with road capacity
+    # Share of peak bus and metro capacity taken by trips that are not
+    # modelled (purposes other than work and school), which modelled trips
+    # cannot use. One value for both modes. Placeholder: 10-15% is plausible
+    # now that school trips are modelled explicitly. TODO: sensitivity.
+    other_purpose_load_share: 0.12
+
+  # --- Generalised cost (perceived, MUR per person-trip) -------------------------
+  # cost = per_minute * time_min + per_km[mode] * length_km + fare
+  # time_min is perceived time: in-vehicle + weighted waiting and walking.
+  cost:
+    currency: MUR
+    price_year: 2026
+    # Commuting value of time, Rs 85/hour (central; range 55-130), from 2025
+    # average employee earnings (Rs 37,200/month, ~Rs 215/hour). Model
+    # assumption, the same for every mode. Not an agreed appraisal value. TODO.
+    per_minute: 1.42  # sensitivity: Rs 55-130/hour (0.92-2.17 per minute)
+    per_km:
+      # Perceived car cost per person-km: fuel plus maintenance, ~Rs 8 per
+      # vehicle-km (petrol Rs 77.70/l at 6-9 l/100 km is Rs 4.7-7.0/km), over
+      # car_occupancy 1.3. Full operating cost (~Rs 12/vehicle-km) is a
+      # resource cost, not used for routing.
+      car: 6.2
+      bus: 0.0       # travellers pay fares; bus operating cost is the operator's
+      metro: 0.0
+      walk: 0.0
+    # Stage-based fares approximated as a boarding charge plus a charge per km
+    # in the vehicle (fares are not link-additive; TODO: exact stage fares).
+    #   Bus (Road Traffic (Bus Fares) (Amendment) Regulations 2022): Rs 17-47 by
+    #   number of stages, e.g. Port Louis-Rose Hill Rs 39, -Curepipe Rs 44,
+    #   -Mahebourg Rs 47.
+    #   Metro (MECard, 2023 conditions of travel): Rs 32 / 38 / 43 / 47 / 52 for
+    #   stages 1-5; the full line (~26 km) is ~Rs 52.
+    # Used for routing, and for reporting where stage data are missing.
+    fare:
+      bus: {board: 30.0, per_km: 0.5}
+      metro: {board: 32.0, per_km: 0.8}
+    # Exact stage fares for reporting, computed on the assigned paths where
+    # stage data exist (fare_stage per stop in bus_route_stops.csv; the metro
+    # station-to-station stage matrix). Adult fares.
+    stage_fares:
+      # Number of stages travelled (from, to inclusive) -> fare. Road Traffic
+      # (Bus Fares) (Amendment) Regulations 2022. Routes 38, 38A, 79, 215 and
+      # air-conditioned express services have special schedules (TODO).
+      bus:
+        - {max_stages: 1,  fare: 17}
+        - {max_stages: 2,  fare: 24}
+        - {max_stages: 4,  fare: 30}
+        - {max_stages: 6,  fare: 35}
+        - {max_stages: 8,  fare: 39}
+        - {max_stages: 12, fare: 41}
+        - {max_stages: 30, fare: 44}
+        - {max_stages: 39, fare: 47}
+      # Metro stage (from the station-to-station matrix) -> MECard fare (2023).
+      metro: {1: 32, 2: 38, 3: 43, 4: 47, 5: 52}
+    # Multipliers on time spent waiting and walking, and a penalty per boarding.
+    weight:
+      wait: 1.5
+      walk: 1.5
+      transfer_penalty_min: 5.0
+    # Trips that cannot be made at all under disruption (isolated demand)
+    # are counted, not costed.
+
+  # --- Network construction -------------------------------------------------------
+  road:
+    # Free-flow speed (km/h) and capacity (vehicles/hour/direction) by road class,
+    # used where the edge has no speed or capacity of its own.
+    defaults:
+      motorway:     {speed_kph: 90, capacity_vph: 3600}
+      trunk:        {speed_kph: 70, capacity_vph: 2400}
+      primary:      {speed_kph: 60, capacity_vph: 1800}
+      secondary:    {speed_kph: 50, capacity_vph: 1200}
+      tertiary:     {speed_kph: 40, capacity_vph: 900}
+      unclassified: {speed_kph: 30, capacity_vph: 600}
+      residential:  {speed_kph: 25, capacity_vph: 600}
+      service:      {speed_kph: 15, capacity_vph: 300}
+    # Bus and metro are capacity constrained. Roads are not.
+    capacity_constrained: false
+  connectors:
+    # Each zone centroid joins its k nearest road nodes / PT stops within the radius.
+    car_k: 3
+    car_max_km: 2.0
+    car_speed_kph: 20
+    walk_max_km: 1.0        # zone bus centroid to bus stops
+    metro_walk_max_km: 2.0  # zone metro centroid to metro stations
+    walk_speed_kph: 4.5
+    walk_detour_factor: 1.3
+    # No bus <-> metro transfers or park and ride: bus and metro trips stay on
+    # their own networks.
+  bus:
+    # Frequencies and between-stop timings are provided per route. These
+    # defaults are used only where they are missing.
+    default_headway_min: 20
+    # Standard vehicle size (passengers, seated + standing). TODO: confirm.
+    vehicle_capacity: 70
+    # Only used where a between-stop time is missing: bus in-vehicle speed as a
+    # share of car free-flow speed on the same road edges, plus dwell time.
+    # Also scales bus detour times. Not varied by scenarios (bus detours are
+    # computed once per island).
+    speed_factor: 0.7
+    dwell_min: 0.5
+  metro:
+    # Metro Express: 18 CAF Urbos 100 vehicles, ~422 passengers each (max,
+    # incl. standing). Main line Place d'Armes (Port Louis) - Curepipe Central,
+    # ~26 km, ~52 min end to end (~30 km/h).
+    vehicle_capacity: 422
+    # Published journey times, used to check the network's run times
+    # (station names as in metro_stations.gpkg "name"). TODO: check names.
+    journey_time_checks:
+      - {from: Place d'Armes, to: Curepipe Central, minutes: 52}
+      - {from: Place d'Armes, to: Rose Hill Central, minutes: 23}
+      - {from: Place d'Armes, to: Quatre Bornes Central, minutes: 29}
+    default_speed_kph: 30  # used where run times are missing
+    # Peak headway by line (line_id in metro_line_stations.csv). Nominal 10 min
+    # on the main line; the Rose Hill - Reduit branch is a model assumption
+    # (published 10-15 min Mon-Thu, 20-25 min Fri-Sun). Sensitivity 10-25 min.
+    headway_min:
+      main: 10  # sensitivity 10-25 for both lines
+      branch: 15
+    default_headway_min: 10
+
+  # --- Criticality --------------------------------------------------------------
+  criticality:
+    # Asset types that are failed one at a time:
+    #   road           a road edge, plus the bus segments that run over it
+    #   metro          a metro segment between two stations (both directions)
+    #   metro_station  a station closure: no boarding or alighting there
+    #                  (trains still run through)
+    fail: [road, metro, metro_station]
+    # Only fail road edges in these classes (null = all, the default). Assets
+    # with no baseline flow are always skipped.
+    road_classes: null
+    min_baseline_flow: 1.0
+    # Trips left with no path on their own mode switch to these modes in turn,
+    # assigned on the disrupted network. Unlisted modes stay isolated.
+    # Isolated trips are counted, not costed.
+    fallback:
+      metro: [bus, car]
+    # Bus trips cut off by a road failure do not switch mode: buses detour
+    # around the failed road between stops if they can (scheduled time plus
+    # the extra road time / bus.speed_factor), and otherwise skip stops that
+    # cannot be reached (no boarding or alighting there) up to max_skipped_stops
+    # in a row. Beyond that, the route is cut at the failure.
+    # Not varied by scenarios: detours are computed once per island
+    # (transport_bus_detours).
+    bus_detour:
+      max_skipped_stops: 3
+      # Ignore detours longer than this many times the original road time.
+      max_detour_factor: 4.0
+    # Raw changes are reported for trips that switch mode (they can be
+    # negative, e.g. car cheaper than metro in generalised cost). Set true to
+    # floor them at zero here; otherwise floor in later analysis.
+    mode_shift_floor: false
+    # Failure scenarios are split into this many batches (snakemake jobs).
+    n_batches: 64
+
+
+  # --- Scenarios (the {scenario} wildcard) -----------------------------------------
+  # Named sets of overrides for sensitivity runs, applied from the multimodal
+  # network onwards (sections: mode_split, period, cost, bus, metro,
+  # criticality, school). Dotted keys are allowed. "central" is the base case.
+  # Except bus.speed_factor and criticality.bus_detour, which are shared by
+  # all scenarios.
+  scenarios:
+    central: {}
+    commute-low:
+      mode_split.ridership.commute_fraction: {bus: 0.3, metro: 0.3}
+    commute-high:
+      mode_split.ridership.commute_fraction: {bus: 0.7, metro: 0.7}
+  # Scenarios run by default (transport_land_all).
+  default_scenarios: [central, commute-low, commute-high]
+
+  # --- School trips (second trip purpose) ---------------------------------------
+  # Journeys to school, with their own origins (school-age children by
+  # residence) and destinations (schools), assigned together with journeys to
+  # work so they share bus and metro capacity. DRAFT.
+  school:
+    enabled: true
+    # School-age children by census area and age band: TODO source (2022
+    # census population volume, children by single year of age or 5-year band
+    # per Municipal Ward / Village Council Area). Transcribed CSV columns:
+    # area_name, district, row_type, age_band, children.
+    children_table: incoming/Socio-economic/Census/2022/children-by-area-age.csv
+    # Levels: which age bands go to which school level (enrolment rates are
+    # applied on top).
+    levels:
+      primary:   {age_bands: ["5-9", "10-11"], enrolment_rate: 0.98}
+      secondary: {age_bands: ["12-14", "15-19"], enrolment_rate: 0.85}
+    # Schools (per island, inputs.schools): school_id, name, level
+    # (primary|secondary), enrolment (pupils; capacity if missing), geometry.
+    # Distribution: radiation model per level, children -> school places
+    # (enrolment), same impedance as journeys to work.
+    radiation: {max_impedance: 60, include_self: true}
+    # Mode shares per level (school buses and car drop-off count as bus /
+    # car). TODO: values.
+    mode_split:
+      primary:   {walk: 0.40, cycle: 0.0, car: 0.30, bus: 0.30, metro: 0.0}
+      secondary: {walk: 0.15, cycle: 0.02, car: 0.20, bus: 0.55, metro: 0.08}
+    # Share of daily school trips in the modelled peak period.
+    peak_period_share: 0.9
+
+
+# --- Inter-island air and sea links ----------------------------------------------
+# A separate estimate of passenger and freight flows between Mauritius,
+# Rodrigues and the outer islands (Agalega), and of what is lost if a link,
+# port or airport fails. DRAFT: rules and schemas only.
+transport_interisland:
+  # Islands: Mauritius, Rodrigues, Agalega (census island codes 1-3) and St
+  # Brandon (Cargados Carajos; outer islands).
+  inputs:
+    # One row per service: link_id, mode (air|sea), from_node, to_node
+    # (airport or port ids), operator, services_per_week, passenger_capacity,
+    # freight_capacity_t (per service, one direction), and service_type
+    # (scheduled|charter|irregular).
+    # Sources: Mauritius Shipping Corporation sailing schedules; airline
+    # schedules (Mauritius - Rodrigues).
+    links: incoming/Infrastructure/Transport/interisland/links.csv
+    # Airports and ports: node_id, name, island, kind (airport|port), geometry.
+    nodes: incoming/Infrastructure/Transport/interisland/nodes.gpkg
+    # Observed traffic by link and direction: link_id, from_node, to_node, year,
+    # passengers, freight_t (annual), commodity (freight rows; "all" if not
+    # split), source. Optional: links without observed traffic use
+    # baseline_passengers below.
+    # Sources: 2025 Rodrigues Airport development presentation; Blue Economy
+    # annual report 2025/26; airport arrivals series.
+    traffic: incoming/Infrastructure/Transport/interisland/traffic.csv
+    # Published annual passengers and freight between Mauritius and Rodrigues
+    # (Statistics Mauritius digests; rule transport_open_stats_traffic). A
+    # source table for building traffic.csv: it is not keyed by link_id, and
+    # most rows do not split air and sea.
+    traffic_published: incoming/Infrastructure/Transport/interisland/traffic-published.csv
+  # Days per year, to report daily flows.
+  days_per_year: 365
+  # Baseline annual passenger trips (two-way) by island pair and mode, where
+  # there is no traffic table. null = unknown (reported, not estimated).
+  baseline_passengers:
+    - {pair: [mauritius, rodrigues], mode: air, low: 280000, high: 315000, note: "airport statistics and arrivals series"}
+    - {pair: [mauritius, rodrigues], mode: sea, low: null, high: null, note: "likely small; capacity-constrained scheduled link"}
+    - {pair: [mauritius, agalega], mode: sea, low: null, high: null, note: "irregular charter service"}
+    - {pair: [mauritius, agalega], mode: air, low: 0, high: 0, note: "no scheduled commercial demand; exceptional movements"}
+    - {pair: [mauritius, st-brandon], mode: sea, low: null, high: null, note: "irregular"}
+  # Freight is limited to specific modes and does not switch (e.g. bulk and
+  # fuel by sea). Passengers may switch between air and sea within spare
+  # capacity of scheduled services.
+  switchable:
+    passengers: true
+    freight: false

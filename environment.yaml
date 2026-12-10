@@ -32,6 +32,10 @@ dependencies:
   - pip:
       - -e .[dev]
       - nismod-snail @ git+https://github.com/nismod/snail@v0.6.0
+      # transport_flow_model, pinned to a git commit until a working release is
+      # published (radiation model changes, branch feat/mu-star).
+      # Builds a Rust extension with maturin, hence rust below.
+      - nismod-tfm @ git+https://github.com/nismod/transport_flow_model@97a56956ead01beed87f3f8f26c3c979e5408184
       - osmium
       - matplotlib_map_utils
   - plotly>=6
@@ -42,6 +46,7 @@ dependencies:
   - pypsa>=0.30,<0.31
   - pytest
   - pywr
+  - rust  # to build nismod-tfm from git
   - scipy
   - seaborn
   - shapely
@@ -49,4 +54,7 @@ dependencies:
   - terracotta==0.9.1
   - tqdm
   - xarray
+  - xlrd  # census .xls workbooks
+  - beautifulsoup4  # bus timetable pages
+  - requests
   - zarr
