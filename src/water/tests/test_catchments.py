@@ -63,3 +63,21 @@ def test_snap_prefers_nearest_cell_close_to_best_match():
     assert distances.tolist() == [0]
     cells, _ = snap([Point(2.5 * CELL_M, 0.5 * CELL_M)], [10], upstream_km2, transform, 2 * CELL_M, tolerance=1.01)
     assert cells.tolist() in ([0], [4])
+
+
+def test_reservoir_outlet_is_the_largest_drainage_on_or_beside_its_water_surface():
+    from water.catchments import reservoir_outlets
+
+    upstream = np.ones((4, 7))
+    upstream[1, 1] = 4.0  # on the lake
+    upstream[1, 2] = 9.0  # the dam, one cell beyond the water's edge
+    upstream[:, 6] = 80.0  # a larger river four cells away, beyond the two-cell widening
+    regions = np.zeros(upstream.shape, dtype=int)
+    regions[0:3, 0:2] = 1
+    transform = from_origin(0, 4 * CELL_M, CELL_M, CELL_M)
+    outlets, water_km2, distances = reservoir_outlets(
+        [Point(4500, 2500)], regions, upstream, transform, max_distance_m=4 * CELL_M
+    )
+    assert outlets.tolist() == [np.ravel_multi_index((1, 2), upstream.shape)]
+    assert water_km2.tolist() == [6.0]
+    assert distances.tolist() == [pytest.approx(3 * CELL_M)]
