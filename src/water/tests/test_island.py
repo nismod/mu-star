@@ -25,6 +25,13 @@ def test_effective_area_meets_yield_or_adds_feeders():
     assert effective_area_km2({"local_area_km2": 5.0, "regulated_yield_mm3_per_year": 10.0}, 1.0) == 10.0
     assert effective_area_km2({"local_area_km2": 5.0, "regulated_yield_mm3_per_year": 2.0}, 1.0) == 5.0
     assert effective_area_km2({"local_area_km2": 5.0, "feeder_inflow_mm3_per_year": 4.0}, 2.0) == 7.0
+    # A missing value is None in the network JSON.
+    assert effective_area_km2({"local_area_km2": 5.0, "regulated_yield_mm3_per_year": None}, 1.0) == 5.0
+
+
+def test_reservoir_fed_by_a_transfer_keeps_its_local_area():
+    dam = {"local_area_km2": 5.0, "regulated_yield_mm3_per_year": 70.0}
+    assert effective_area_km2(dam, 1.0, fed_by_transfer=True) == 5.0
 
 
 def network():
@@ -89,16 +96,13 @@ def test_non_potable_demand_splits_reservoir_and_river_volumes():
             "volume_mm3": [30.0, 90.0, 10.0, 500.0],
         }
     )
-    settings = {
-        "uses": ["agricultural", "industrial"],
-        "reservoirs": {
-            "dam": {"zone": "north", "yield_mm3_per_year": 2.0},
-            "lake": {"zone": "west", "yield_mm3_per_year": 1.0},
-        },
-        "basins": {"north": ["A"], "west": ["B", "C"]},
+    yields = {
+        "dam": {"zone": "north", "yield_mm3_per_year": 2.0},
+        "lake": {"zone": "west", "yield_mm3_per_year": 1.0},
     }
-    share = pd.Series({"A": 0.25, "B": 0.5, "C": 0.25})
-    monthly, demands = non_potable_demand(settings, use, share, dates)
+    zone_land = pd.Series({"north": 0.25, "west": 0.75})
+    zone_basins = {"north": ["A"], "west": ["B", "C"]}
+    monthly, demands = non_potable_demand(["agricultural", "industrial"], use, yields, zone_land, zone_basins, dates)
     annual = monthly.sum() / 1e6
     assert annual.reservoir_dam == pytest.approx(20)
     assert annual.reservoir_lake == pytest.approx(10)

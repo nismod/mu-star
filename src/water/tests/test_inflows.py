@@ -28,7 +28,7 @@ def test_observed_storage_matches_digest_names_and_locates_basins():
         {"basin_id": ["E", "W"]}, geometry=[box(0, 0, 10, 10), box(10, 0, 20, 10)], crs="EPSG:32740"
     )
     reservoirs = gpd.GeoDataFrame(
-        {"name": ["Midlands", "Bagatelle"], "basin": ["A or Z", "W"]},
+        {"name": ["Midlands", "Bagatelle"], "basin": ["A or Z", "W"], "id": ["res_10", "res_11"]},
         geometry=[Point(5, 5), Point(15, 5)],
         crs="EPSG:32740",
     )
@@ -45,5 +45,6 @@ def test_observed_storage_matches_digest_names_and_locates_basins():
     )
     storage = observed_storage(levels, reservoirs, basins).set_index("reservoir_name")
     assert storage.basin_id.to_dict() == {"Bagatelle Dam": "W", "Midlands Dam": "E"}
+    assert storage.reservoir_id.to_dict() == {"Bagatelle Dam": "res_11", "Midlands Dam": "res_10"}
     assert storage.at["Midlands Dam", "mean_storage_m3"] == pytest.approx(12.75e6)
     assert storage.at["Midlands Dam", "min_storage_m3"] == pytest.approx(10.2e6)

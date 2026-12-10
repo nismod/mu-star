@@ -7,6 +7,7 @@ against environmental flow targets; then the outage ranking.
 """
 
 import argparse
+import calendar
 import json
 from pathlib import Path
 
@@ -21,19 +22,22 @@ MILLION = 1e6
 
 
 def _name(item, default=""):
-    return item.get("display_name") or item.get("register_name") or default
+    return item.get("name") or item.get("label") or default
 
 
 # Label placement in the system diagram, in points from the marker, where the default collides.
+# Keyed by asset name or zone label.
 LABEL_OFFSETS = {
-    "bagatelle_dam": (-8, -18, "right"),
-    "midlands_dam": (10, -16, "left"),
-    "mare_aux_vacoas": (10, -14, "left"),
-    "mare_longue": (-8, -14, "right"),
-    "la_ferme": (-8, -18, "right"),
-    "la_nicoliere_reservoir": (-8, -16, "right"),
-    "lower_maw": (-8, 8, "right"),
-    "upper_maw": (-8, 8, "right"),
+    "Bagatelle": (-8, -18, "right"),
+    "Midlands": (10, -16, "left"),
+    "Mare aux Vacoas": (10, -14, "left"),
+    "Mare Longue": (-8, -14, "right"),
+    "La Ferme": (-8, 6, "right"),
+    "La Nicoliere": (-8, -16, "right"),
+    "Lower Plaines Wilhems": (-8, 8, "right"),
+    "Upper Plaines Wilhems": (-8, -16, "right"),
+    "La Flora WTP": (-8, -14, "right"),
+    "Riviere du Poste WTP": (8, 4, "left"),
 }
 
 
@@ -90,12 +94,14 @@ def system_diagram(network, basins, output):
     for name, transfer in network["transfers"].items():
         start, end = xy(reservoirs[transfer["from"]]["position"]), xy(reservoirs[transfer["to"]]["position"])
         link(start, end, color=INK, linewidth=2.2, connectionstyle="arc3,rad=-0.25")
+        # Midpoint of the arc3 curve (rad -0.25), so the label sits beside the line.
+        dx, dy = end[0] - start[0], end[1] - start[1]
         ax.annotate(
-            "La Nicoliere feeder canal",
-            ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2),
-            xytext=(8, 0),
+            transfer["name"],
+            ((start[0] + end[0]) / 2 - 0.125 * dy, (start[1] + end[1]) / 2 + 0.125 * dx),
+            xytext=(-8, 0),
             textcoords="offset points",
-            ha="left",
+            ha="right",
             fontsize=7.5,
             color=INK,
         )
@@ -106,8 +112,8 @@ def system_diagram(network, basins, output):
             xs, ys, s=size, color=color, marker=marker, edgecolors=SURFACE, linewidths=1.2, zorder=3, label=label
         )
         for (name, item), x, y in zip(items.items(), xs, ys):
-            text = item.get("label") or item.get("register_name", name)
-            dx, dy, ha = LABEL_OFFSETS.get(name, (*text_offset, "left"))
+            text = item.get("diagram_label") or _name(item, name)
+            dx, dy, ha = LABEL_OFFSETS.get(_name(item, name), (*text_offset, "left"))
             ax.annotate(
                 text, (x, y), xytext=(dx, dy), textcoords="offset points", ha=ha, fontsize=7.5, color=INK, zorder=4
             )
@@ -125,9 +131,9 @@ def system_diagram(network, basins, output):
         label="Reservoir (size: capacity)",
     )
     for (name, dam), x, y in zip(reservoirs.items(), xs, ys):
-        dx, dy, ha = LABEL_OFFSETS.get(name, (-8, 6, "right"))
+        dx, dy, ha = LABEL_OFFSETS.get(dam["name"], (-8, 6, "right"))
         ax.annotate(
-            f"{dam['register_name']}\n{dam['max_volume_m3'] / MILLION:.1f} Mm³",
+            f"{dam['name']}\n{dam['max_volume_m3'] / MILLION:.1f} Mm³",
             (x, y),
             xytext=(dx, dy),
             textcoords="offset points",
@@ -137,7 +143,7 @@ def system_diagram(network, basins, output):
             zorder=4,
         )
     for item in plants.values():
-        item["label"] = f"{_name(item).removesuffix(' WTP')} WTP\n{item['max_flow_m3d'] / 1000:.0f}k m³/day"
+        item["diagram_label"] = f"{_name(item).removesuffix(' WTP')} WTP\n{item['max_flow_m3d'] / 1000:.0f}k m³/day"
     points(plants, SLOTS[1], "s", 55, "Treatment plant (capacity)", (7, -12))
     points(zones, SLOTS[2], "D", 70, "Supply zone", (8, 4))
     for style, text in [
@@ -174,13 +180,15 @@ def reservoir_storage(network, baseline, observed, output):
         ax.plot(seen.index, seen, color=SLOTS[1], linewidth=1.5, label="Observed monthly mean")
         ax.plot(modelled.index, modelled, color=SLOTS[0], linewidth=1.5, label="Modelled, month end")
         ax.set_ylim(0, 105)
-        ax.set_title(f"{dam['register_name']} ({capacity / MILLION:.1f} Mm³, basin {dam['basin']})", loc="left")
+        ax.set_title(f"{dam['name']} ({capacity / MILLION:.1f} Mm³, basin {dam['basin']})", loc="left")
         _axes(ax, "Storage (% of capacity)" if ax in axes[::3] else None)
         _dates(ax)
         rows.append(
             {
-                "Reservoir": dam["register_name"],
+                "Reservoir": dam["name"],
                 "Basin": dam["basin"],
+                "Local catchment, DEM (km²)": round(dam["local_area_km2"], 1),
+                "Local catchment, WRU (km²)": dam["published_local_area_km2"],
                 "Effective catchment (km²)": round(dam["effective_area_km2"], 1),
                 "Modelled mean (%)": round(modelled.mean()),
                 "Observed mean (%)": round(seen.mean()),
@@ -207,8 +215,7 @@ def reservoir_storage(network, baseline, observed, output):
 def plant_flows(network, baseline, output):
     links = {f"plant_{n}_m3": (_name(p, n), p["max_flow_m3d"]) for n, p in network["plants"].items()}
     links |= {
-        f"transfer_{n}_m3": ("La Nicoliere feeder (transfer)", t["max_flow_m3d"])
-        for n, t in network["transfers"].items()
+        f"transfer_{n}_m3": (f"{t['name']} (transfer)", t["max_flow_m3d"]) for n, t in network["transfers"].items()
     }
     fig, axes = _grid(len(links), 4, width=3.0)
     days = baseline.index.days_in_month
@@ -322,8 +329,8 @@ def river_outlets(network, baseline, output):
 
 def outage_ranking(network, outages, output):
     names = {n: _name(p, n) for n, p in network["plants"].items()}
-    names |= {n: r["register_name"] for n, r in network["reservoirs"].items()}
-    names |= {n: "La Nicoliere feeder" for n in network["transfers"]}
+    names |= {n: r["name"] for n, r in network["reservoirs"].items()}
+    names |= {n: t["name"] for n, t in network["transfers"].items()}
     table = outages.loc[outages.scenario.ne("baseline")].copy()
     table["Asset"] = table.scenario.map(names)
     table = table.sort_values("outage_month_additional_unserved_m3")
@@ -500,7 +507,10 @@ def capacity_table(network, baseline):
         {
             "Plant": _name(p, n),
             "Capacity (thousand m³/day)": round(p["max_flow_m3d"] / 1000),
-            "Capacity source": p.get("capacity_source", "Treatment plant register"),
+            "Proposed (thousand m³/day)": (
+                round(p["proposed_capacity_m3_per_day"] / 1000) if p.get("proposed_capacity_m3_per_day") else ""
+            ),
+            "Capacity source": p.get("capacity_source") or "",
         }
         for n, p in network["plants"].items()
     ]
@@ -508,7 +518,51 @@ def capacity_table(network, baseline):
     return pd.DataFrame(rows), unlisted.mean(), unlisted.max()
 
 
-def report(inputs, outputs, basins_path, water_use_path, output):
+def transfer_validation(network, baseline, gauges, flows, output):
+    """Modelled transfer flow against Hydrology Data Book canal gauges in each transfer's river basins.
+
+    The records (about 1999 to 2010) do not overlap the model period, so the
+    comparison is of mean annual volume and the mean seasonal cycle.
+    """
+    canals = set(gauges.loc[gauges.notes.eq("canal"), "station_id"])
+    rows, series = [], []
+    for name, transfer in network["transfers"].items():
+        records = flows.loc[flows.station_id.isin(canals) & flows.basin_id.isin(transfer["river_intakes"])]
+        modelled = baseline[f"transfer_{name}_m3"] / (baseline.index.days_in_month * 86400)
+        modelled_cycle = modelled.groupby(modelled.index.month).mean()
+        years = f"{modelled.index.year.min()}-{modelled.index.year.max()}"
+        series.append((f"{transfer['name']}, model {years}", modelled_cycle))
+        for station, record in records.groupby("station_id"):
+            flow = record.set_index("date").mean_flow_m3_per_s
+            cycle = flow.groupby(flow.index.month).mean()
+            gauge = f"{station} {record.station_name.iloc[0]}"
+            series.append((f"{gauge}, {flow.index.year.min()}-{flow.index.year.max()}", cycle))
+            rows.append(
+                {
+                    "Transfer": transfer["name"],
+                    "Gauge": gauge,
+                    "Record": f"{flow.index.min():%b %Y} to {flow.index.max():%b %Y} ({len(flow)} months)",
+                    "Observed (Mm³/yr)": round(flow.mean() * 365.25 * 86400 / MILLION, 1),
+                    "Modelled (Mm³/yr)": round(modelled.mean() * 365.25 * 86400 / MILLION, 1),
+                    "Seasonal cycle correlation": round(cycle.corr(modelled_cycle), 2),
+                }
+            )
+    if not rows:
+        return pd.DataFrame()
+    fig, ax = plt.subplots(figsize=(7, 3.4), layout="constrained")
+    for (label, cycle), color in zip(series, SLOTS):
+        ax.plot(cycle.index, cycle, color=color, linewidth=2, marker="o", markersize=4, label=label)
+    ax.set_xticks(range(1, 13), [calendar.month_abbr[m] for m in range(1, 13)])
+    ax.set_ylim(bottom=0)
+    _axes(ax, "Mean flow (m³/s)")
+    ax.legend(loc="lower left", fontsize=8)
+    ax.set_title("Transfer flow by calendar month: model against canal gauges", loc="left")
+    fig.savefig(output / "transfer-validation.png")
+    plt.close(fig)
+    return pd.DataFrame(rows)
+
+
+def report(inputs, outputs, basins_path, water_use_path, gauges_path, flows_path, output):
     output.mkdir(parents=True, exist_ok=True)
     network = json.loads((inputs / "network.json").read_text())
     baseline = pd.read_parquet(outputs / "baseline" / "monthly.parquet")
@@ -525,6 +579,10 @@ def report(inputs, outputs, basins_path, water_use_path, output):
     non_potable = non_potable_supply(network, baseline, output)
     comparison, comparison_years = digest_comparison(network, baseline, pd.read_parquet(water_use_path), output)
     capacities, unlisted_mean, unlisted_max = capacity_table(network, baseline)
+    transfers = transfer_validation(
+        network, baseline, gpd.read_parquet(gauges_path), pd.read_parquet(flows_path), output
+    )
+    unlisted_cap = sum(network.get("unlisted_capacity_m3d", {}).values())
     non_potable_demand = sum(baseline[f"np_demand_{k}_m3"].sum() for k in network["non_potable_demands"])
     period = f"{baseline.index[0]:%B %Y} to {baseline.index[-1]:%B %Y}"
     demand = sum(baseline[f"demand_{z}_m3"].sum() for z in network["zones"])
@@ -562,11 +620,19 @@ def report(inputs, outputs, basins_path, water_use_path, output):
         "",
         "Capacities used, with their sources. CWA reports 468,400 m³/day of installed treatment capacity in "
         "2020-21, including about 40 mobile pressure filtration plants on rivers. The unlisted surface intakes "
-        f"(decision D6) stand in for these: they supply {unlisted_mean / 1000:.0f} thousand m³/day on average "
-        f"and {unlisted_max / 1000:.0f} thousand at most.",
+        f"(decisions D6 and D17) stand in for these, capped at {unlisted_cap / 1000:.0f} thousand m³/day: they "
+        f"supply {unlisted_mean / 1000:.0f} thousand m³/day on average and {unlisted_max / 1000:.0f} thousand at most.",
         "",
         _markdown_table(capacities),
         "",
+        "### Transfers against canal gauges",
+        "",
+        "Hydrology Data Book gauges noted as canals, in each transfer's river basins. The records end around "
+        "2010, so only annual volume and the seasonal cycle are compared.",
+        "",
+        _markdown_table(transfers) if len(transfers) else "No canal gauge records.",
+        "",
+        *(["![Transfer validation](transfer-validation.png)", ""] if len(transfers) else []),
         "## Non-potable supply",
         "",
         _markdown_table(non_potable),
@@ -607,9 +673,11 @@ def main():
     parser.add_argument("outputs", type=Path)
     parser.add_argument("basins", type=Path)
     parser.add_argument("water_use", type=Path, help="Water use by source (Digest Table 33)")
+    parser.add_argument("gauges", type=Path, help="Hydrology Data Book gauges")
+    parser.add_argument("flows", type=Path, help="Hydrology Data Book monthly flows")
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    report(args.inputs, args.outputs, args.basins, args.water_use, args.output)
+    report(args.inputs, args.outputs, args.basins, args.water_use, args.gauges, args.flows, args.output)
 
 
 if __name__ == "__main__":

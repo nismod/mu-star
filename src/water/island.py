@@ -1,10 +1,12 @@
-"""Build, run and summarise the island-wide potable water supply model.
+"""Build, run and summarise the island-wide water supply model.
 
-Monthly Pywr allocation over the 25 river basins, the six Digest reservoirs that
-feed treatment plants, seven treatment plants and six supply zones. ``build``
-reads SWIO basin inflows (results/water/inflows) and processed asset and supply
-data; ``run`` solves a baseline and one replay per isolated asset. Decisions in
-config/water/island.yaml are listed in docs/src/water/island-model-decisions.md.
+Monthly Pywr allocation over the river basins, the reservoirs with Digest level
+records, every registered treatment plant and the CWA supply zones, with potable
+and non-potable demand. ``build`` reads only data: the processed asset registers
+and supply network (data/processed/water/network), SWIO basin inflows and
+reservoir catchments (data/results/water). The configuration holds model
+parameters only. ``run`` solves a baseline and one replay per isolated asset.
+Modelling decisions are listed in docs/src/water/island-model-decisions.md.
 """
 
 import argparse
@@ -35,16 +37,17 @@ def _lonlat(frame):
     return {name: [round(p.x, 5), round(p.y, 5)] for name, p in zip(frame.index, points)}
 
 
-def effective_area_km2(dam, depth_m):
+def effective_area_km2(dam, depth_m, fed_by_transfer=False):
     """Catchment area whose basin-average SWIO runoff depth supplies the reservoir's published inflow.
 
     The larger of the local area and the area yielding the regulated yield; or, for a
     reservoir with feeder canals, the local area plus the area equivalent to the feeder volume.
+    A reservoir fed by a modelled transfer keeps its local area: its yield includes the transfer.
     """
     area = dam["local_area_km2"]
-    if "regulated_yield_mm3_per_year" in dam:
+    if dam.get("regulated_yield_mm3_per_year") is not None and not fed_by_transfer:
         area = max(area, dam["regulated_yield_mm3_per_year"] / depth_m)
-    if "feeder_inflow_mm3_per_year" in dam:
+    if dam.get("feeder_inflow_mm3_per_year") is not None:
         area += dam["feeder_inflow_mm3_per_year"] / depth_m
     return float(area)
 
@@ -71,93 +74,183 @@ def land_share_by_basin(land_cover_path, land_class, basins):
     return pd.Series(area / area.sum(), index=basins.index)
 
 
-def non_potable_demand(settings, use_by_source, land_share, dates):
+def non_potable_demand(uses, use_by_source, reservoir_yields, zone_land, zone_basins, dates):
     """Monthly non-potable (agricultural and industrial) demand in m³ for each demand node.
 
-    Annual Digest volumes by source are spread evenly over the days of each year. Reservoir
-    volumes are shared between the listed reservoirs by their non-potable yields; river
-    volumes between zones by the agricultural land in each zone's basins.
+    Annual Digest volumes by source are spread evenly over the days of each year.
+    Reservoir volumes are shared between reservoirs by their non-potable yields
+    (``reservoir_yields``: id to zone and yield); river volumes between zones by
+    their agricultural land (``zone_land``), drawn from each zone's ``zone_basins``.
     """
-    annual = use_by_source.loc[use_by_source.use.isin(settings["uses"])].groupby(["year", "source"]).volume_mm3.sum()
+    annual = use_by_source.loc[use_by_source.use.isin(uses)].groupby(["year", "source"]).volume_mm3.sum()
     annual = annual.unstack("source") * 1e6
     years = dates.year
     fraction_of_year = dates.days_in_month / np.where(dates.is_leap_year, 366, 365)
     reservoir_total = annual.reservoirs.loc[years].to_numpy() * fraction_of_year
     river_total = annual.river_offtakes.loc[years].to_numpy() * fraction_of_year
-    yields = {name: r["yield_mm3_per_year"] for name, r in settings["reservoirs"].items()}
+    total_yield = sum(r["yield_mm3_per_year"] for r in reservoir_yields.values())
     columns, demands = {}, {}
-    for name, value in yields.items():
+    for name, reservoir in reservoir_yields.items():
         key = f"reservoir_{name}"
-        columns[key] = reservoir_total * value / sum(yields.values())
-        demands[key] = {"zone": settings["reservoirs"][name]["zone"], "sources": [name], "kind": "reservoir"}
-    for zone, basins_used in settings["basins"].items():
+        columns[key] = reservoir_total * reservoir["yield_mm3_per_year"] / total_yield
+        demands[key] = {"zone": reservoir["zone"], "sources": [name], "kind": "reservoir"}
+    for zone, basins_used in zone_basins.items():
         key = f"rivers_{zone}"
-        columns[key] = river_total * land_share.loc[basins_used].sum()
+        columns[key] = river_total * zone_land[zone]
         demands[key] = {"zone": zone, "sources": [f"river_{b}" for b in basins_used], "kind": "rivers"}
     return pd.DataFrame(columns, index=dates), demands
 
 
+def _value(value):
+    """A float, or None for a missing value, for JSON."""
+    return None if pd.isna(value) else float(value)
+
+
 def build(data, output, settings_path):
     """Write model inputs: the network as JSON and monthly inflow, demand and storage tables."""
-    network = yaml.safe_load(settings_path.read_text())
-    sources = network.pop("sources")
-    paths = {name: data / path for name, path in sources.items()}
-    dates = pd.date_range(network["start"], network["end"], freq="MS", name="date")
+    settings = yaml.safe_load(settings_path.read_text())
+    paths = {name: data / path for name, path in settings["sources"].items()}
+    dates = pd.date_range(settings["start"], settings["end"], freq="MS", name="date")
     opening = dates[0] - pd.offsets.MonthBegin()
+    network = {
+        key: settings[key]
+        for key in [
+            "start",
+            "end",
+            "reservoir_reserve_fraction",
+            "non_potable_cutoff_fraction",
+            "reservoir_minimum_fraction",
+        ]
+    }
 
     basins = gpd.read_parquet(paths["basins"]).set_index("basin_id")
     runoff = pd.read_parquet(paths["basin_runoff"]).pivot(index="date", columns="basin_id", values="runoff_m3")
     network["basins"] = {b: {"area_km2": float(basins.at[b, "area_km2"])} for b in basins.index}
-    register = gpd.read_parquet(paths["reservoirs"]).set_index("name").to_crs(basins.crs)
+    network_folder = paths["supply_network"]
+    intakes = pd.read_parquet(network_folder / "plant-intakes.parquet")
+    served = pd.read_parquet(network_folder / "plant-zones.parquet")
+    transfers = pd.read_parquet(network_folder / "transfers.parquet").set_index("transfer")
+    zone_table = gpd.read_parquet(network_folder / "zones.geoparquet").set_index("zone")
+    shares = pd.read_parquet(network_folder / "basin-zones.parquet")
+
+    # Reservoirs: those with Digest level records, which also initialise storage.
+    register = gpd.read_parquet(paths["reservoirs"]).set_index("id").to_crs(basins.crs)
     located = gpd.sjoin(register, basins.reset_index()[["basin_id", "geometry"]], how="left")
     positions = _lonlat(register)
     observed = pd.read_parquet(paths["observed_storage"])
-    observed = observed.pivot(index="date", columns="reservoir_name", values="mean_storage_m3")
-    for dam in network["reservoirs"].values():
-        name = dam["register_name"]
-        dam["basin"] = located.at[name, "basin_id"]
-        dam["max_volume_m3"] = float(register.at[name, "capacity_m3"])
+    observed = observed.pivot(index="date", columns="reservoir_id", values="mean_storage_m3")
+    catchments = gpd.read_parquet(paths["reservoir_catchments"]).set_index("reservoir_id")
+    fed = set(transfers.to_reservoir_id)
+    network["reservoirs"] = {}
+    for rid in sorted(observed.columns, key=lambda r: int(r.split("_")[1])):
+        row = register.loc[rid]
+        dam = {
+            "name": row["name"],
+            "basin": located.at[rid, "basin_id"],
+            "max_volume_m3": float(row.capacity_m3),
+            "local_area_km2": float(catchments.at[rid, "delineated_catchment_area_km2"]),
+            "published_local_area_km2": _value(row.local_catchment_area_km2_wru),
+            "regulated_yield_mm3_per_year": _value(row.regulated_yield_mm3_per_year),
+            "feeder_inflow_mm3_per_year": _value(row.feeder_inflow_mm3_per_year),
+            "initial_volume_m3": float(observed.at[opening, rid]),
+            "initial_volume_source": f"{opening:%B %Y} mean, Water Statistics Digest 2024 levels",
+            "position": positions[rid],
+        }
         basin_area = network["basins"][dam["basin"]]["area_km2"]
         depth_m = runoff[dam["basin"]].mean() * 12 / (basin_area * 1e6)
-        dam["effective_area_km2"] = effective_area_km2(dam, depth_m)
+        dam["effective_area_km2"] = effective_area_km2(dam, depth_m, fed_by_transfer=rid in fed)
         dam["area_fraction"] = dam["effective_area_km2"] / basin_area
-        dam["initial_volume_m3"] = float(observed.at[opening, dam["level_series_name"]])
-        dam["initial_volume_source"] = f"{opening:%B %Y} mean, Water Statistics Digest 2024 levels"
-        dam["position"] = positions[name]
-    plants = gpd.read_parquet(paths["treatment_plants"]).set_index("name")
+        network["reservoirs"][rid] = dam
+
+    # Plants: every registered plant, with its intakes and zones from the supply network.
+    plants = gpd.read_parquet(paths["treatment_plants"]).set_index("id")
     plant_positions = _lonlat(plants)
-    for plant in network["plants"].values():
-        # [D15] A configured capacity (with its source) replaces the register's.
-        if "capacity_m3_per_day" in plant:
-            plant["max_flow_m3d"] = float(plant["capacity_m3_per_day"])
-        else:
-            plant["max_flow_m3d"] = float(plants.at[plant["register_name"], "capacity_m3_per_day"])
-            plant["capacity_source"] = "Treatment plant register"
-        plant.setdefault("position", plant_positions.get(plant.get("register_name")))
-    for transfer in network["transfers"].values():
-        transfer["max_flow_m3d"] = transfer["capacity_m3s"] * 86400
+    network["plants"] = {}
+    for pid, row in plants.iterrows():
+        sources = intakes.loc[intakes.plant_id.eq(pid)]
+        unmodelled = set(sources.reservoir_id.dropna()) - set(network["reservoirs"])
+        if unmodelled:
+            raise ValueError(f"{row['name']} draws on reservoirs without level records: {sorted(unmodelled)}.")
+        network["plants"][pid] = {
+            "name": row["name"],
+            "max_flow_m3d": float(row.capacity_m3_per_day),
+            "capacity_source": row.capacity_source,
+            "proposed_capacity_m3_per_day": _value(row.proposed_capacity_m3_per_day),
+            "intakes": [r if pd.notna(r) else f"river_{b}" for r, b in zip(sources.reservoir_id, sources.basin_id)],
+            "zones": served.loc[served.plant_id.eq(pid), "zone"].tolist(),
+            "position": plant_positions[pid],
+        }
+    network["transfers"] = {
+        name: {
+            "name": row.transfer_name,
+            "from": row.from_reservoir_id,
+            "to": row.to_reservoir_id,
+            "river_intakes": list(row.river_basin_ids),
+            "max_flow_m3d": float(row.capacity_m3_per_s) * 86400,
+        }
+        for name, row in transfers.iterrows()
+    }
+
+    # Zones, and the basins each zone may draw on [D6]: those holding enough of its pipe network.
+    zone_points = _lonlat(zone_table)
+    network["zones"] = {
+        zone: {"label": row.label, "production_name": row.digest_name, "position": zone_points[zone]}
+        for zone, row in zone_table.iterrows()
+    }
+    eligible = shares.loc[shares.share.ge(settings["zone_basin_share_threshold"])]
+    network["unlisted_intakes"] = {z: sorted(eligible.loc[eligible.zone.eq(z), "basin_id"]) for z in network["zones"]}
+    network["basin_zone_shares"] = shares.set_index(["basin_id", "zone"]).share.round(4).unstack().to_dict("index")
+    network["basin_zone_shares"] = {
+        b: {z: s for z, s in row.items() if pd.notna(s)} for b, row in network["basin_zone_shares"].items()
+    }
 
     vmf = pd.read_parquet(paths["environmental_flow"])
     vmf = vmf.pivot(index="month", columns="basin_id", values="environmental_flow_m3_per_day")
     production = pd.read_parquet(paths["supply_zone_production"]).set_index(["supply_zone", "date"])
     demand = pd.concat(
         {
-            zone: production.loc[settings["production_name"]].loc[dates, ["surface_water_m3", "borehole_m3"]]
-            for zone, settings in network["zones"].items()
+            zone: production.loc[zone_settings["production_name"]].loc[dates, ["surface_water_m3", "borehole_m3"]]
+            for zone, zone_settings in network["zones"].items()
         },
         names=["zone", "date"],
     ).rename(columns={"surface_water_m3": "surface_m3"})
-    land_share = land_share_by_basin(
-        paths["land_cover"],
-        network["non_potable"]["agricultural_land_class"],
-        basins,
-    )
-    network["non_potable"]["agricultural_land_share"] = land_share.round(4).to_dict()
+    # [D17] The unlisted intake capacity is shared between zones by their surface production.
+    surface = demand.surface_m3.groupby("zone").sum()
+    network["unlisted_capacity_m3d"] = (
+        settings["unlisted_intake_capacity_m3_per_day"] * surface / surface.sum()
+    ).to_dict()
+
+    # [D14] Non-potable demand: reservoirs by non-potable yield (regulated yield less the
+    # annual capacity of the plants they feed); rivers by agricultural land in each zone.
+    non_potable_settings = settings["non_potable"]
+    land_share = land_share_by_basin(paths["land_cover"], non_potable_settings["agricultural_land_class"], basins)
+    zone_land = shares.assign(land=shares.basin_id.map(land_share) * shares.share).groupby("zone").land.sum()
+    reservoir_yields = {}
+    for row in pd.read_parquet(network_folder / "non-potable-reservoirs.parquet").itertuples():
+        dam = network["reservoirs"][row.reservoir_id]
+        plant_mm3 = sum(
+            p["max_flow_m3d"] * 365 / 1e6 for p in network["plants"].values() if row.reservoir_id in p["intakes"]
+        )
+        reservoir_yields[row.reservoir_id] = {
+            "zone": row.zone,
+            "yield_mm3_per_year": round(dam["regulated_yield_mm3_per_year"] - plant_mm3, 2),
+        }
+    network["non_potable"] = {
+        "uses": non_potable_settings["uses"],
+        "agricultural_land_class": non_potable_settings["agricultural_land_class"],
+        "agricultural_land_share": land_share.round(4).to_dict(),
+        "zone_agricultural_land_share": zone_land.round(4).to_dict(),
+        "reservoir_yields": reservoir_yields,
+    }
     non_potable, network["non_potable_demands"] = non_potable_demand(
-        network["non_potable"], pd.read_parquet(paths["water_use"]), land_share, dates
+        non_potable_settings["uses"],
+        pd.read_parquet(paths["water_use"]),
+        reservoir_yields,
+        zone_land,
+        network["unlisted_intakes"],
+        dates,
     )
-    storage = observed[[dam["level_series_name"] for dam in network["reservoirs"].values()]]
-    storage.columns = list(network["reservoirs"])
+    storage = observed[list(network["reservoirs"])]
 
     output.mkdir(parents=True, exist_ok=True)
     runoff.loc[dates].to_parquet(output / "inflow-monthly.parquet")
@@ -262,7 +355,10 @@ def run_case(network, inflow, demand, targets, costs, failed_asset=None, outage_
         bore = series(f"borehole_{zone}", demand.borehole_m3.xs(zone, level="zone").loc[dates].to_numpy() / days)
         edge(node(f"borehole_{zone}", "input", min_flow=bore, max_flow=bore), f"zone_{zone}")
         flows[f"delivered_{zone}_m3"] = f"zone_{zone}"
-        unlisted = node(f"unlisted_{zone}", "link", cost=costs["unlisted_intake"])
+        capacity = network.get("unlisted_capacity_m3d", {}).get(zone)
+        unlisted = node(
+            f"unlisted_{zone}", "link", cost=costs["unlisted_intake"], **({"max_flow": capacity} if capacity else {})
+        )
         for basin in network["unlisted_intakes"][zone]:
             edge(f"river_{basin}", unlisted)
         edge(unlisted, f"zone_{zone}")

@@ -10,13 +10,27 @@ import argparse
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 import xarray as xr
 
-from water.pilot import vmf
 from water.swio import monthly_volumes
 
 VMF_FRACTIONS = {0.6: "low flow", 0.45: "intermediate flow", 0.3: "high flow"}
+
+
+def vmf(runoff_m3):
+    """Pastor et al. (2014) variable monthly flow targets in m³/day for each basin.
+
+    A calendar month whose mean flow is at most 40% of the mean annual flow keeps
+    60% of it; up to 80%, 45%; above, 30%.
+    """
+    days = pd.Series(runoff_m3.index.days_in_month, index=runoff_m3.index)
+    month = runoff_m3.index.month
+    monthly_rate = runoff_m3.groupby(month).sum().div(days.groupby(month).sum(), axis=0)
+    annual_rate = runoff_m3.sum() / days.sum()
+    fraction = np.select([monthly_rate <= 0.4 * annual_rate, monthly_rate <= 0.8 * annual_rate], [0.6, 0.45], 0.3)
+    return monthly_rate * fraction
 
 
 def basin_runoff(runoff, basins):
@@ -63,9 +77,10 @@ def observed_storage(levels, reservoirs, basins):
     if missing:
         raise ValueError(f"Reservoirs with levels but not in the register: {missing}.")
     table["basin_id"] = table.name.map(located.basin_id)
+    table["reservoir_id"] = table.name.map(located["id"])
     for statistic in ["mean", "min", "max"]:
         table[f"{statistic}_storage_m3"] = table[f"{statistic}_level_pct"] / 100 * table.capacity_m3
-    columns = ["date", "reservoir_name", "basin_id", "capacity_m3", "mean_storage_m3", "min_storage_m3"]
+    columns = ["date", "reservoir_id", "reservoir_name", "basin_id", "capacity_m3", "mean_storage_m3", "min_storage_m3"]
     columns += ["max_storage_m3", "mean_level_pct", "source"]
     return table[columns].sort_values(["reservoir_name", "date"], ignore_index=True)
 

@@ -1,6 +1,6 @@
 """
-Gauge drainage areas, and baseline and single-asset outage runs for the Port
-Louis water pilot.
+Gauge and reservoir drainage areas, SWIO diagnostics, basin inflows, and the
+island-wide water supply model.
 
 These rules read only {data}/processed and config, never {data}/incoming, and
 write to {data}/results. See CONTRIBUTING.md ("Data layout").
@@ -9,19 +9,6 @@ write to {data}/results. See CONTRIBUTING.md ("Data layout").
 from pathlib import Path
 
 import yaml
-
-PORT_LOUIS_CONFIG = "config/water/port_louis.yaml"
-PORT_LOUIS_SETTINGS = yaml.safe_load(Path(PORT_LOUIS_CONFIG).read_text())
-# Must match water.port_louis.INPUT_TABLES.
-PORT_LOUIS_INPUTS = [
-    "network.json",
-    "inflow-monthly.parquet",
-    "environmental-flow.parquet",
-    "demand-monthly.parquet",
-    "storage-observed.parquet",
-    "flow-validation.parquet",
-]
-
 
 GAUGE_NETWORKS = {
     "hdb": "water/hydrology/hdb-gauges.geoparquet",
@@ -50,51 +37,36 @@ rule delineate_gauge_catchments:
         snap_radius_m=250,
     shell:
         """
-        python -m water.catchments {input.dem:q} {input.gauges:q} {output:q} \
+        python -m water.catchments gauges {input.dem:q} {input.gauges:q} {output:q} \
             --resolution-m {params.resolution_m} --snap-radius-m {params.snap_radius_m}
         """
 
 
-rule water_port_louis:
+rule delineate_reservoir_catchments:
     """
-    Convenience target: build, run and summarize the Port Louis pilot.
+    Delineate the drainage area of each reservoir with a published local
+    catchment area. Each outlet is the cell draining most area on or beside the
+    reservoir's water surface (land cover permanent water), so the published area
+    is only a check.
 
     Test with:
-    snakemake -c1 water_port_louis
+    snakemake -c1 data/results/water/hydrology/reservoir-catchments.geoparquet
     """
     input:
-        f"{config.get('data_root', 'data')}/results/water/port-louis/outputs",
-
-
-rule build_port_louis_water:
-    input:
-        settings=PORT_LOUIS_CONFIG,
-        gauge_catchments="{data}/results/water/hydrology/gauge-catchments-hdb.geoparquet",
-        code=["src/water/port_louis.py", "src/water/swio.py", "src/water/pilot.py"],
-        sources=[f"{{data}}/processed/{path}" for path in PORT_LOUIS_SETTINGS["sources"].values()],
+        dem="{data}/processed/terrain/lidar-dem-2021-1m.tif",
+        reservoirs="{data}/processed/asset/water/potable/reservoirs.geoparquet",
+        land_cover="{data}/processed/land/esa-worldcover-2021-10m.tif",
+        code="src/water/catchments.py",
     output:
-        expand("{{data}}/results/water/port-louis/inputs/{table}", table=PORT_LOUIS_INPUTS),
+        "{data}/results/water/hydrology/reservoir-catchments.geoparquet",
     params:
-        processed="{data}/processed",
-        inputs="{data}/results/water/port-louis/inputs",
+        resolution_m=20,
+        max_distance_m=250,
     shell:
         """
-        python -m water.port_louis build {params.processed:q} {params.inputs:q} {input.settings:q} \
-            --gauge-catchments {input.gauge_catchments:q}
+        python -m water.catchments reservoirs {input.dem:q} {input.reservoirs:q} {input.land_cover:q} \
+            {output:q} --resolution-m {params.resolution_m} --max-distance-m {params.max_distance_m}
         """
-
-
-rule run_port_louis_water:
-    input:
-        tables=expand("{{data}}/results/water/port-louis/inputs/{table}", table=PORT_LOUIS_INPUTS),
-        costs="config/water/costs.csv",
-        code=["src/water/port_louis.py", "src/water/pilot.py"],
-    output:
-        directory("{data}/results/water/port-louis/outputs"),
-    params:
-        inputs="{data}/results/water/port-louis/inputs",
-    shell:
-        "python -m water.port_louis run {params.inputs:q} {output:q} {input.costs:q}"
 
 
 rule report_swio_diagnostics:
@@ -120,7 +92,9 @@ rule report_swio_diagnostics:
     output:
         directory("{data}/results/water/diagnostics/swio"),
     params:
-        gauges=list(PORT_LOUIS_SETTINGS["validation_gauges"]),
+        # Gauges whose SWIO and observed flows are plotted month by month: one each in
+        # basins A, W and E, which supply Port Louis and the North.
+        gauges=["A03", "W05", "E07"],
     shell:
         """
         python -m water.diagnostics swio {output:q} --gauges {params.gauges} \
@@ -178,7 +152,7 @@ rule build_water_inflows:
         basins="{data}/processed/water/basins.geoparquet",
         reservoirs="{data}/processed/asset/water/potable/reservoirs.geoparquet",
         levels="{data}/processed/water/supply/reservoir-levels-monthly.parquet",
-        code=["src/water/inflows.py", "src/water/swio.py", "src/water/pilot.py"],
+        code=["src/water/inflows.py", "src/water/swio.py"],
     output:
         expand("{{data}}/results/water/inflows/{table}", table=WATER_INFLOW_TABLES),
     params:
@@ -199,6 +173,16 @@ ISLAND_INPUTS = [
     "environmental-flow.parquet",
     "demand-monthly.parquet",
     "storage-observed.parquet",
+    "non-potable-demand-monthly.parquet",
+]
+# Must match water.supply_network.build (see 0-preprocess/water.smk).
+ISLAND_NETWORK_TABLES = [
+    "zones.geoparquet",
+    "basin-zones.parquet",
+    "plant-intakes.parquet",
+    "plant-zones.parquet",
+    "transfers.parquet",
+    "non-potable-reservoirs.parquet",
 ]
 
 
@@ -217,7 +201,12 @@ rule build_island_water:
     input:
         settings=ISLAND_CONFIG,
         code=["src/water/island.py"],
-        sources=[f"{{data}}/{path}" for path in ISLAND_SETTINGS["sources"].values()],
+        sources=[
+            f"{{data}}/{path}" for name, path in ISLAND_SETTINGS["sources"].items() if name != "supply_network"
+        ],
+        network=[
+            f"{{data}}/{ISLAND_SETTINGS['sources']['supply_network']}/{table}" for table in ISLAND_NETWORK_TABLES
+        ],
     output:
         expand("{{data}}/results/water/island/inputs/{table}", table=ISLAND_INPUTS),
     params:
@@ -248,6 +237,8 @@ rule report_island_water:
         outputs="{data}/results/water/island/outputs",
         basins="{data}/processed/water/basins.geoparquet",
         water_use="{data}/processed/water/supply/water-use-by-source-annual.parquet",
+        gauges="{data}/processed/water/hydrology/hdb-gauges.geoparquet",
+        flows="{data}/processed/water/hydrology/hdb-monthly-flows.parquet",
         code=["src/water/island_report.py", "src/water/diagnostics.py"],
     output:
         directory("{data}/results/water/island/report"),
@@ -256,5 +247,5 @@ rule report_island_water:
     shell:
         """
         python -m water.island_report {params.inputs:q} {input.outputs:q} {input.basins:q} \
-            {input.water_use:q} {output:q}
+            {input.water_use:q} {input.gauges:q} {input.flows:q} {output:q}
         """
