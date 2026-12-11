@@ -6,13 +6,13 @@ cppRosm_roads_output_dir = "data/processed/cppRosm_network/"
 cppRosm_nodes_path: str = "data/processed/cppRosm_network/nodes.csv"
 cppRosm_edges_path: str = "data/processed/cppRosm_network/road_segments.csv"
 
-CATALOGUE_ROOT: str = "data/processed/Socio-Economic/CATALOGUE"  # "../catalogue"
+CATALOGUE_ROOT: str = "data/processed/socio-economic/catalogue"  # "../catalogue"
 CATALOGUE_PROCESSED_ROOT: str = f"{CATALOGUE_ROOT}/processed"
-OUTPUT_ROOT: str = "data/processed/Socio-Economic/BHM/models"
+OUTPUT_ROOT: str = "data/processed/socio-economic/bhm/models"
 CUSTOM_BOUNDS_PATH: str = f"{CATALOGUE_PROCESSED_ROOT}/custom_bounds"
 
 # local_catalogue_root: str = CATALOGUE_ROOT
-# processed_local_catalogue_root: str = "data/processed/Socio-Economic/CATALOGUE"
+# processed_local_catalogue_root: str = "data/processed/socio-economic/catalogue"
 osm_extract_path: str = "data/incoming/Infrastructure/Road Network/osm-extract/mauritius-260708.osm.pbf"
 
 raw_local_econ_data_path: str = "data/incoming/Socio-economic/GDP/Digest_NA_Yr2024_180625.xlsx"
@@ -32,7 +32,7 @@ roads_path: str = "data/incoming/Infrastructure/Road Network/overture/roads.parq
 cppRosm_roads: str = "data/processed/cppRosm_network/"
 voronoids_fig_path: str = "figures/economic/utilities/voronoids.png"
 econ_utilities_folder: str = "figures/economic/utilities"
-substations_path: str = "data/processed/Socio-Economic/support_data/substations_named.parquet"
+substations_path: str = "data/processed/socio-economic/support_data/substations_named.parquet"
 
 main_roads = [
     "trunk",

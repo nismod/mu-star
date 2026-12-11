@@ -14,7 +14,7 @@ tmp.*
 
 # notebooks
 notebooks/
-
+notes/
 documents/
 
 # Byte-compiled / optimized / DLL files

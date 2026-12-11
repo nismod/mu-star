@@ -19,7 +19,8 @@ from economy import (
 rule econ_utilities:
     """Relate economic activity to utility assets and produce supporting figures."""
     input:
-        output_path="./data/processed/Socio-Economic/BHM/models/hylas_mauritius_h3_9_s_CDEFGHIJKLMNOPQRS/MUS_None_h3_9_ind_CDEFGHIJKLMNOPQRS_2026_11_25_14/MUS_output.parquet",
+        # The pinned model run (local_econ.model_run); never triggers a model run.
+        output_path=model_output,
         wtp=wtp_path,
         wwtp=wwtp_path,
         roads=roads_path,

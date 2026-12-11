@@ -162,6 +162,94 @@ Visually, the model is represented as follows :
 ![Graph representation of the model.](img/economics/METHODS/MUS_model_graph.png)
 
 
+## Model runs
+
+A model run takes hours and needs the private `globdata` package, so other
+parts of the workflow never start one. They read one pinned run, named by
+`local_econ.model_run` in `config/config.yaml`:
+
+```
+data/processed/socio-economic/bhm/models/<model name>/<model_run>/MUS_output.parquet
+```
+
+The model name comes from the settings in `econ_model_setup.smk` (model
+freeze, region, H3 resolution, sections), for example
+`hylas_mauritius_h3_9_s_CDEFGHIJKLMNOPQRS`. The run label is normally the
+date the run started. `globdata-run` writes into a folder named with the
+hour it started; `econ_modelling` moves its contents to the run label, so
+that the path is stable.
+
+To make a new run, set a new `model_run` and run:
+
+```
+snakemake -c8 data/processed/socio-economic/bhm/models/<model name>/<model_run>/.globdata-run-complete
+```
+
+If the pinned run is missing, rules that read it fail on the missing input.
+Share a run used for results by copying its folder to the shared drive, so
+that others start from the same snapshot.
+
+## Model output
+
+The model predicts gross output at basic prices for ISIC sections C to S,
+from the national accounts (2024, converted from MUR to USD at
+`local_econ.rupees_per_usd`). Sections A (agriculture), B (mining), T and U
+are not predicted. The output covers Mauritius and Rodrigues, at H3
+resolution 9, and only cells with activity.
+
+`MUS_output.parquet` has one row per cell and section: `h3_id`, `geometry`,
+`osm_<section>_var` (posterior mean of the section's output; null on rows of
+other sections), `y_total_var`, `y_std_var` (posterior standard deviation)
+and `std_frac`.
+
+`economic_activity_h3` turns it into one row per cell:
+`data/processed/economy/economic-activity.parquet`, with `h3_index`,
+`output_<section>` and `output_std_<section>`.
+
+## Jobs per cell
+
+Other analyses need where people work, not output. Land transport uses jobs
+per cell as the destinations of journeys to work. `economic_jobs_h3` shares
+out each section's employment over cells by the cell's share of that
+section's modelled output:
+
+$$
+\text{jobs}_{c,s} = E_s \frac{Y_{c,s}}{\sum_{c'} Y_{c',s}}
+$$
+
+where $E_s$ is employment in section $s$ and $Y_{c,s}$ is the modelled
+output of section $s$ in cell $c$.
+
+Only each cell's share of a section's output is used. So the currency,
+price year and measure of the output (gross output rather than value
+added) cancel out, and so would any uniform adjustment within a section,
+such as removing global business companies or imputed rent. This does
+assume that output per worker is the same across a section's cells.
+
+**Employment.** $E_s$ is the 2022 census employed population by industry
+section (Volume VII, Table CA3, Republic of Mauritius, both sexes;
+`economic_employment_by_section`). The census year differs from the
+national accounts year (2024) on purpose: 2022 matches the census residents
+and the journey-to-work table (CA27) that use these jobs, so all of the
+demand side is one year. The section mix changes little over two years. A
+reconciliation with the Digest of Labour Statistics (Table 1.4, by industry
+group) is written next to the table.
+
+**Sections with no jobs.** Employment in sections A, B, T and U, and
+employment with industry not stated, is not allocated, because the model
+gives these sections no locations. Agricultural workers (section A) often
+live near the estates they work on. Users that need a closed total, such as
+land transport, rescale jobs to employed residents, which spreads these
+workers over the other sections' locations. `jobs-by-section.csv` lists
+what was allocated.
+
+Output: `data/processed/economy/{zoning}/jobs.parquet` (for example
+`h3-r8`), with `h3_index`, `jobs`, `output` and `jobs_<section>`. Cells are
+rolled up from the model's resolution to the zoning resolution.
+
+Land transport checks the jobs against the census workplace totals by
+district (CA27 columns); see the transport chapter.
+
 ## Utilities Access and Network Interdependence
 
 

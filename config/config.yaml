@@ -16,6 +16,26 @@ local_econ:
   country_code: "MUS"
   year: 2024
   rupees_per_usd: 47.12
+  # The BHM model run that downstream rules read: the folder below the model
+  # folder (data/processed/socio-economic/bhm/models/<model name>/<model_run>).
+  # A label, normally the date the run was started. Change it to start a new
+  # run with econ_modelling; it never runs on its own.
+  model_run: "2026-12-10"
+  # Jobs per H3 cell (economy.smk): employment by ISIC section, shared out by
+  # each cell's share of the section's modelled output.
+  jobs:
+    # 2022 census, Vol VII Economic characteristics, Table CA3: currently
+    # employed population by industry section, Republic of Mauritius. The
+    # same year as the census residents and Table CA27 (journey to work).
+    census_workbook: data/incoming/Socio-economic/Census/2022/HPC_TR_Vol7_Economic_Yr22_301224.xls
+    census_sheet: CA3
+    # Published total employed, both sexes (Table CA1): a check on CA3.
+    census_total: 538516
+    # Digest of Labour Statistics Table 1.4 (employment by industry group):
+    # compared with the census in the reconciliation report only.
+    labour_workbook: data/incoming/Socio-economic/StatisticsMauritius/Digest_Labour_Yr25_280926.xlsx
+    labour_sheet: Table 1.4
+    labour_year: 2023
 
 metadata:
   # TODO: see if these are better in workbook below - or conversely easier to
