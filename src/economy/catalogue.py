@@ -100,6 +100,7 @@ def preprocess_local_catalogue(catalogue, layer_names, country_code, output_mani
     logging.info("Reading custom bounds from %s", bounds_source)
     bounds = connection.read_parquet(bounds_source).filter(_.gid_0.isin([country_code]))
     bounds_geometry = bounds.geometry.unary_union().execute()
+    xmin, ymin, xmax, ymax = bounds_geometry.bounds
     _write_local_layer(
         relation=bounds,
         manifest_path=output_manifests["custom_bounds"],
@@ -118,7 +119,13 @@ def preprocess_local_catalogue(catalogue, layer_names, country_code, output_mani
         logging.info("Subsetting catalogue layer %s from %s", layer_name, source_path)
         layer = connection.read_parquet(source_path)
         col_x, col_y = snoo.coords_columns(layer)
-        subset = layer.filter(_[col_x].point(_[col_y]).intersects(bounds_geometry))
+        # The bounding box first: a plain range filter on the coordinate
+        # columns lets DuckDB skip row groups by their statistics, so only the
+        # study area is read from S3. The exact intersection follows.
+        subset = layer.filter(
+            _[col_x].between(xmin, xmax),
+            _[col_y].between(ymin, ymax),
+        ).filter(_[col_x].point(_[col_y]).intersects(bounds_geometry))
         _write_local_layer(
             relation=subset,
             manifest_path=output_manifests[layer_name],
