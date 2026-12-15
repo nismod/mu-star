@@ -1,9 +1,9 @@
 component,cost
-environmental_mrf,-100
-demand_municipal,-50
-reservoir,-5
-interbasin_transfer,1
-unlisted_intake,2
-reservoir_reserve,-60
-demand_non_potable,-20
+demand_municipal,-70
+environmental_mrf,-50
 reservoir_potable_only,-30
+demand_non_potable,-20
+reservoir,-5
+unlisted_intake,2
+interbasin_transfer,1
+reservoir_reserve,1
