@@ -1,0 +1,47 @@
+# Island-wide water supply model: model parameters only. Everything describing the
+# supply system (reservoirs, plants, zones, links, capacities, yields) is read from
+# data: the processed asset registers and supply network (data/processed/water/network),
+# which come from the dated snapshots in data/incoming (see their README files).
+# Decisions marked [D#] are listed for review in docs/src/water/island-model-decisions.md.
+
+# [D1] Period. Every Digest reservoir has observed levels from January 2020, which
+# initialise storage.
+start: "2020-02"
+end: "2024-12"
+
+# [D10] Water below this share of capacity is held back from all supply (valued above
+# potable demand), standing in for operators' hedging.
+reservoir_reserve_fraction: 0.3
+# [D16] Non-potable demand draws on a reservoir only above this share of capacity.
+non_potable_cutoff_fraction: 0.5
+# [D10] Storage never falls below this share of capacity. The reserve is checked at the
+# start of each month, so without it a reservoir just above the reserve can empty.
+reservoir_minimum_fraction: 0.2
+
+# [D6] A zone may draw on a basin's rivers if the zone holds at least this share of the
+# basin's pipe length (data/processed/water/network/basin-zones.parquet).
+zone_basin_share_threshold: 0.2
+# [D17] Total capacity of surface supply the plant register does not name (about 40
+# mobile pressure filters). CWA Annual Report 2020-21: 468,400 m3/day installed in all,
+# of which about 70,000-80,000 beyond the major plants.
+unlisted_intake_capacity_m3_per_day: 75000
+
+# [D14] Non-potable demand: Digest Table 33 uses, and the land cover class taken as
+# agricultural land when sharing river offtakes between zones.
+non_potable:
+  uses: [agricultural, industrial]
+  agricultural_land_class: 40  # ESA WorldCover cropland
+
+# Paths relative to the data folder.
+sources:
+  basin_runoff: results/water/inflows/basin-runoff-monthly.parquet
+  environmental_flow: results/water/inflows/basin-environmental-flow.parquet
+  observed_storage: results/water/inflows/reservoir-storage-observed-monthly.parquet
+  reservoir_catchments: results/water/hydrology/reservoir-catchments.geoparquet
+  basins: processed/water/basins.geoparquet
+  reservoirs: processed/asset/water/potable/reservoirs.geoparquet
+  treatment_plants: processed/asset/water/potable/treatment-plants.geoparquet
+  supply_network: processed/water/network
+  supply_zone_production: processed/water/supply/supply-zone-production-monthly.parquet
+  water_use: processed/water/supply/water-use-by-source-annual.parquet
+  land_cover: processed/land/esa-worldcover-2021-10m.tif

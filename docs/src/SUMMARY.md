@@ -10,6 +10,7 @@
   - [Population](./population.md)
 - [Infrastructure systems models](./infrastructure.md)
   - [Water](./infrastructure-water.md)
+    - [Island model decisions](./water/island-model-decisions.md)
   - [Energy](./infrastructure-energy.md)
   - [Transport](./infrastructure-transport.md)
 - [Direct Damages](./damages.md)

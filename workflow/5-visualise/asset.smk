@@ -16,8 +16,8 @@ ASSET_SOURCES = {
     # ("transport", "port", "area"): (3 * UID_RANGE, "?"),
     # ("water", "irrigation", "node"): (4 * UID_RANGE, "?"),
     # ("water", "irrigation", "edge"): (5 * UID_RANGE, "?"),
-    ("water", "potable", "node"): (6 * UID_RANGE, "processed/asset/water/potable/node.gpq"),
-    ("water", "waste", "node"): (7 * UID_RANGE, "processed/asset/water/waste/node.gpq"),
+    ("water", "potable", "node"): (6 * UID_RANGE, "processed/asset/water/potable/treatment-plants.geoparquet"),
+    ("water", "waste", "node"): (7 * UID_RANGE, "processed/asset/water/waste/treatment-plants.geoparquet"),
     # N.B. irv-jamaica schema has one edge layer for both waste and potable water
     # ("water", "?", "edge"): (8 * UID_RANGE, "?"),
     ("transport", "road", "node"): (9 * UID_RANGE, "incoming/Infrastructure/Road Network/osm-open-gira/nodes.gpq"),
