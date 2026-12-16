@@ -255,6 +255,27 @@ district (CA27 columns); see the transport chapter.
 
 Using a graph voronoi network partitioning[erwigGraphVoronoiDiagram2000], the interconnection between an economic sector and the different utilities is investigated further. This method provides a deeper understanding[@molnarCommunityDetectionDirected2023] into the spatial layout of different networked infrastructure systems and the cluster structure emerging from the facilities location and the nearest accessible region around them. This in turn provides key insights into which infrastructures support the largest economic output across the studied region.
 
+Two rules do this work, so that the join can be reused without redrawing maps:
+
+- `econ_utilities` joins road nodes and model cells to the catchments of the
+  water and wastewater plants, substations and main roads. It writes tables to
+  `data/processed/economy/utilities/` and makes no figures.
+- `econ_utilities_plots` reads those tables and draws the asset, catchment and
+  per-section output maps in `figures/economic/utilities/`.
+
+## Plots of output and jobs
+
+`plot_economic_output_and_jobs` reads only `economic-activity.parquet` and the
+jobs tables, so it needs neither the model run nor `globdata`:
+
+```sh
+snakemake -c1 figures/economic/output-and-jobs/h3-r8
+```
+
+It writes maps of total output and jobs per cell, small maps of output for each
+section, output and jobs by section, and the share of each held by the largest
+cells.
+
 <!-- Estimating the dependence of the economic sectors on the main utilities sectors -->
 
 <!--

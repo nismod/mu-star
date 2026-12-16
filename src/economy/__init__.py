@@ -32,6 +32,16 @@ roads_path: str = "data/incoming/Infrastructure/Road Network/overture/roads.parq
 cppRosm_roads: str = "data/processed/cppRosm_network/"
 voronoids_fig_path: str = "figures/economic/utilities/voronoids.png"
 econ_utilities_folder: str = "figures/economic/utilities"
+econ_utilities_data_folder: str = "data/processed/economy/utilities"
+# Tables written by economy.utilities (join), read by economy.utilities_plots.
+UTILITIES_TABLES: dict[str, str] = {
+    "voronoi_nodes": "voronoi-nodes.parquet",
+    "assets": "assets.parquet",
+    "main_road_nodes": "main-road-nodes.parquet",
+    "main_roads": "main-roads.parquet",
+    "activity_nodes": "activity-nodes.parquet",
+}
+econ_figures_folder: str = "figures/economic"
 substations_path: str = "data/processed/socio-economic/support_data/substations_named.parquet"
 
 main_roads = [
