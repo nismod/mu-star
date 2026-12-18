@@ -357,6 +357,7 @@ def script_chain(
             output_unassigned=o / "un.parquet",
             output_summary=o / "base.json",
             output_purpose_shares=o / "purpose.parquet",
+            output_rounds=o / "rounds.parquet",
         ),
         _cmd(
             p2 / "transport_failure_sets.py",

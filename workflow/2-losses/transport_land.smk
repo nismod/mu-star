@@ -46,6 +46,7 @@ rule transport_baseline_assignment:
         links="{data}/processed/transport/{island}/networks/multimodal/{zoning}/{scenario}/links.parquet",
         demand="{data}/processed/transport/{island}/demand/{zoning}/{scenario}/demand-by-mode.parquet",
         metro_fare_stages=tl_island_optional("metro_fare_stages"),
+        code=["src/transport/costs.py", "src/transport/fares.py", "src/transport/land.py"],
         script=f"{TL_LOSS_SCRIPTS}/transport_baseline_assignment.py",
     output:
         link_flows=f"{TL_OUT}/baseline/link-flows.parquet",
@@ -54,6 +55,7 @@ rule transport_baseline_assignment:
         unassigned=f"{TL_OUT}/baseline/unassigned.parquet",
         summary=f"{TL_OUT}/baseline/summary.json",
         purpose_shares=f"{TL_OUT}/baseline/purpose-shares.parquet",
+        rounds=f"{TL_OUT}/baseline/rounds.parquet",
     params:
         metro_fare_stages=tl_flag("metro-fare-stages"),
     shell:
@@ -64,7 +66,7 @@ rule transport_baseline_assignment:
             --output-purpose-shares {output.purpose_shares} \
             --output-link-flows {output.link_flows} --output-paths {output.paths} \
             --output-od-journeys {output.od_journeys} --output-unassigned {output.unassigned} \
-            --output-summary {output.summary}
+            --output-summary {output.summary} --output-rounds {output.rounds}
         """
 
 
@@ -112,6 +114,7 @@ rule transport_criticality_batch:
         failure_sets=rules.transport_failure_sets.output.failure_sets,
         purpose_shares=rules.transport_baseline_assignment.output.purpose_shares,
         metro_fare_stages=tl_island_optional("metro_fare_stages"),
+        code=["src/transport/costs.py", "src/transport/fallback.py", "src/transport/fares.py", "src/transport/land.py"],
         script=f"{TL_LOSS_SCRIPTS}/transport_criticality_batch.py",
     output:
         scenario_impacts=f"{TL_OUT}/criticality/batches/{{batch}}/scenario-impacts.parquet",

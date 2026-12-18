@@ -65,3 +65,11 @@ def test_path_fares_without_stage_data_uses_approximation():
     paths = pd.DataFrame({"edge_path": [["mb/main", "m/main/A-B", "ma/main"]]})
     fares = path_fares(paths, links(), SCHEDULE, {1: 32}, None)
     assert fares.iloc[0] == pytest.approx(34.0)
+
+
+def test_bus_fares_matches_bus_fare():
+    from transport.fares import bus_fares
+
+    stages = [0, 1, 2, 3, 4, 50, np.nan]
+    expected = [bus_fare(n, SCHEDULE) for n in stages]
+    np.testing.assert_array_equal(bus_fares(stages, SCHEDULE), expected)

@@ -31,14 +31,23 @@ import pandas as pd
 METRO_JOURNEY_LAYERS = {"metro", "metro_board", "metro_alight", "interchange"}
 
 
+def bus_fares(stages, schedule: Sequence[Mapping]) -> np.ndarray:
+    """Fares for an array of stage counts from a schedule of {max_stages, fare} rows.
+
+    Each count takes the fare of the first row (by max_stages) that covers it,
+    counts beyond the last row its fare, and NaN counts a NaN fare.
+    """
+    rows = sorted(schedule, key=lambda r: r["max_stages"])
+    limits = np.array([r["max_stages"] for r in rows], dtype=float)
+    fares = np.array([r["fare"] for r in rows], dtype=float)
+    stages = np.asarray(stages, dtype=float)
+    position = np.minimum(np.searchsorted(limits, stages, side="left"), len(rows) - 1)
+    return np.where(np.isfinite(stages), fares[position], np.nan)
+
+
 def bus_fare(stages: float, schedule: Sequence[Mapping]) -> float:
     """Fare for a number of stages from a schedule of {max_stages, fare} rows."""
-    if not np.isfinite(stages):
-        return np.nan
-    for row in sorted(schedule, key=lambda r: r["max_stages"]):
-        if stages <= row["max_stages"]:
-            return float(row["fare"])
-    return float(max(schedule, key=lambda r: r["max_stages"])["fare"])
+    return float(bus_fares([stages], schedule)[0])
 
 
 def path_fares(
@@ -81,13 +90,18 @@ def path_fares(
     rows["bus_leg"] = (rows["layer"] == "bus_board").groupby(rows["path"]).cumsum()
     bus_rows = rows[rows["layer"].isin(["bus_board", "bus"])]
     if len(bus_rows):
+        # "first" and "last" skip missing stages (links with no stage data).
         legs = bus_rows.groupby(["path", "bus_leg"]).agg(
             approx=("fare", "sum"),
-            first_stage=("stage_from", lambda s: s.dropna().iloc[0] if s.notna().any() else np.nan),
-            last_stage=("stage_to", lambda s: s.dropna().iloc[-1] if s.notna().any() else np.nan),
+            first_stage=("stage_from", "first"),
+            last_stage=("stage_to", "last"),
         )
         stages = (legs["last_stage"] - legs["first_stage"]).abs() + 1
-        exact = stages.map(lambda n: bus_fare(n, bus_schedule)) if bus_schedule else pd.Series(np.nan, legs.index)
+        exact = (
+            pd.Series(bus_fares(stages, bus_schedule), index=legs.index)
+            if bus_schedule
+            else pd.Series(np.nan, legs.index)
+        )
         legs["fare"] = exact.fillna(legs["approx"])
         fares = fares.add(legs.groupby(level="path")["fare"].sum(), fill_value=0.0)
 
@@ -98,8 +112,8 @@ def path_fares(
     if len(metro_rows):
         journeys = metro_rows.groupby(["path", "metro_block"]).agg(
             approx=("fare", "sum"),
-            start=("station_from", lambda s: s.dropna().iloc[0] if s.notna().any() else None),
-            end=("station_to", lambda s: s.dropna().iloc[-1] if s.notna().any() else None),
+            start=("station_from", "first"),
+            end=("station_to", "last"),
         )
         exact = pd.Series(np.nan, index=journeys.index)
         if metro_stages is not None and metro_stage_fares:

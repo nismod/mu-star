@@ -2,10 +2,11 @@
 
 For each failure (scenario):
 
-1. transport_flow_model.disrupt reroutes the baseline paths that use a
-   removed link (capacity constrained, on top of the unaffected flows). Bus
-   links on a detour (failure unit link_changes) are passed to it as link cost
-   changes, so rerouted trips see the detoured bus costs.
+1. transport_flow_model.sweep reroutes the baseline paths that use a
+   removed link (capacity constrained, on top of the unaffected flows), for
+   all the batch's scenarios in parallel. Bus links on a detour (failure unit
+   link_changes) are passed to it as link cost changes, so rerouted trips see
+   the detoured bus costs.
 2. Passengers whose path only uses detoured bus links keep their path, at
    the new time / distance / cost.
 3. Trips left with no path on their own mode try the fallback modes in
@@ -35,14 +36,13 @@ import click
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-from transport_flow_model import AssignmentResult, Network, Scenario, disrupt
+from transport_flow_model import AssignmentResult, Network, Scenario, sweep
 
 from transport.costs import apply_link_changes, disruption_deltas, journey_metrics
 from transport.fallback import mode_fallback
 from transport.fares import path_fares
 from transport.land import read_config
 
-BIG_CAPACITY = 1e15
 NETWORK_COLUMNS = ["edge_id", "edge_from", "edge_to", "cost", "capacity"]
 TOTALS = [
     "affected_flow",
@@ -97,9 +97,7 @@ def main(
         return path_fares(p, edge_table, stage_cfg.get("bus"), stage_cfg.get("metro"), metro_stages)
 
     links = pd.read_parquet(links_path)
-    table = links[NETWORK_COLUMNS].copy()
-    table["capacity"] = table["capacity"].replace(np.inf, BIG_CAPACITY)
-    network = Network(table)
+    network = Network(links[NETWORK_COLUMNS].copy())
 
     paths = pd.read_parquet(paths_path)
     flows = pd.read_parquet(link_flows, columns=["edge_id", "flow"])
@@ -108,7 +106,13 @@ def main(
     )
     base_metrics = journey_metrics(paths, links, fare_fn)
     # Which baseline paths use each link, to find a scenario's affected flow.
-    path_links = paths[["edge_path"]].explode("edge_path").reset_index()
+    exploded = paths["edge_path"].explode()
+    paths_of_link = pd.Series(exploded.index.to_numpy()).groupby(exploded.to_numpy()).unique().to_dict()
+    no_paths = np.array([], dtype=np.int64)
+
+    def paths_using(link_ids) -> np.ndarray:
+        found = [paths_of_link[link] for link in link_ids if link in paths_of_link]
+        return np.unique(np.concatenate(found)) if found else no_paths
 
     sets = pd.read_parquet(failure_sets)
     sets = sets[sets.batch == batch]
@@ -131,8 +135,22 @@ def main(
                 asset_id=row.asset_id,
             )
         )
-    results = disrupt(network, scenarios, base=base, capacity_constrained=True, directed=True, skip_unaffected=True)
-    by_id = {r.scenario.id: r for r in results}
+    # detail=True: each scenario's rerouted paths, isolated demand and link
+    # flow changes, which mode fallback and the journey metrics below need.
+    # reroute_changed=False: paths through detoured links only keep their route.
+    swept = sweep(
+        network,
+        scenarios,
+        base,
+        capacity_constrained=True,
+        directed=True,
+        reroute_changed=False,
+        skip_unaffected=True,
+        detail=True,
+    )
+    evaluated_by_tfm = dict(zip(swept.summary["scenario_id"].to_pylist(), swept.summary["evaluated"].to_pylist()))
+    by_id = {sid: swept.details[sid] for sid, done in evaluated_by_tfm.items() if done}
+    base_flow = flows.set_index("edge_id")["flow"]
 
     od_rows = []
     evaluated = []
@@ -146,15 +164,19 @@ def main(
         evaluated.append(row.scenario_id)
         scenario_links = scenario_links_of[row.scenario_id]
 
-        uses_removed = path_links.loc[path_links.edge_path.isin(removed), "index"].unique()
-        uses_changed = path_links.loc[path_links.edge_path.isin(changed), "index"].unique()
+        uses_removed = paths_using(removed)
+        uses_changed = paths_using(changed)
         affected_index = np.union1d(uses_removed, uses_changed)
         if len(affected_index) == 0:
             continue
 
         rerouted = result.rerouted.to_pandas() if result is not None else empty_paths()
         isolated = result.isolated.to_pandas() if result is not None else pd.DataFrame(columns=[*KEYS, "value"])
-        current = result.link_flows.to_pandas() if result is not None else flows
+        if result is not None:
+            change = result.link_flow_changes.to_pandas().set_index("edge_id")["flow_change"]
+            current = base_flow.add(change, fill_value=0.0).rename("flow").reset_index()
+        else:
+            current = flows
         fallback_paths, isolated = mode_fallback(links, current, removed, isolated, fallbacks)
         # Paths that only use detoured links keep their route at the new times.
         kept = paths.loc[np.setdiff1d(uses_changed, uses_removed)]

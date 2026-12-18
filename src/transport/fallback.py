@@ -14,10 +14,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 
-import numpy as np
 import pandas as pd
 
-BIG_CAPACITY = 1e15
 NETWORK_COLUMNS = ["edge_id", "edge_from", "edge_to", "cost", "capacity"]
 PATH_COLUMNS = ["origin_id", "destination_id", "flow", "edge_path", "cost", "fallback_mode"]
 
@@ -35,7 +33,6 @@ def with_mode(node_ids: pd.Series, modes: pd.Series) -> pd.Series:
 def disrupted_network_table(links: pd.DataFrame, link_flows: pd.DataFrame, removed: Iterable) -> pd.DataFrame:
     """Network links without the removed ones, with current flow as occupied capacity."""
     table = links.loc[~links["edge_id"].isin(set(removed)), NETWORK_COLUMNS].copy()
-    table["capacity"] = table["capacity"].replace(np.inf, BIG_CAPACITY)
     table["flow"] = table["edge_id"].map(link_flows.set_index("edge_id")["flow"]).fillna(0.0)
     return table
 

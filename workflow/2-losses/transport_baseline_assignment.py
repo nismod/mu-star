@@ -16,13 +16,19 @@ Outputs
     purpose-shares.parquet origin_id, destination_id, purpose, share: each node
                           pair's demand by purpose (purposes share paths)
     unassigned.parquet    origin_id, destination_id, mode, value
-    summary.json          totals by mode
+    summary.json          totals by mode; node pairs dropped under
+                          assignment.min_od_flow (their flow is moved to the
+                          origin's other pairs); loading rounds
+    rounds.parquet        one row per loading round of each assignment pass
+                          (pass, round, origins_searched, pairs_routed,
+                          pairs_pending, flow_pending, flow_loaded,
+                          links_saturated, seconds)
 """
 
 import json
+import logging
 
 import click
-import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -30,17 +36,14 @@ from transport_flow_model import AssignmentResult, Demand, Network, assign
 
 from transport.costs import journey_metrics, od_metrics
 from transport.fares import path_fares
-from transport.land import read_config
+from transport.land import drop_small_od, read_config
 
-# tfm needs finite numbers; this stands in for "unconstrained".
-BIG_CAPACITY = 1e15
 NETWORK_COLUMNS = ["edge_id", "edge_from", "edge_to", "cost", "capacity"]
 
 
 def load_network(links: pd.DataFrame) -> Network:
-    table = links[NETWORK_COLUMNS].copy()
-    table["capacity"] = table["capacity"].replace(np.inf, BIG_CAPACITY)
-    return Network(table)
+    # Infinite capacity (roads, walking) is unconstrained in tfm.
+    return Network(links[NETWORK_COLUMNS].copy())
 
 
 def mode_of(node_ids: pd.Series) -> pd.Series:
@@ -58,6 +61,7 @@ def mode_of(node_ids: pd.Series) -> pd.Series:
 @click.option("--output-unassigned", required=True)
 @click.option("--output-summary", required=True)
 @click.option("--output-purpose-shares", required=True)
+@click.option("--output-rounds", required=True)
 @click.option("--island", default=None)
 @click.option("--scenario", default=None)
 @click.option("--metro-fare-stages", default="")
@@ -71,10 +75,13 @@ def main(
     output_unassigned,
     output_summary,
     output_purpose_shares,
+    output_rounds,
     island,
     scenario,
     metro_fare_stages,
 ):
+    # tfm logs each capacity-constrained loading round at INFO.
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     cfg = read_config(config_path, island=island, scenario=scenario)
     links = pd.read_parquet(links_path)
     network = load_network(links)
@@ -82,35 +89,60 @@ def main(
     if "purpose" not in demand:
         demand["purpose"] = "work"
     od = demand.groupby(["origin_id", "destination_id"], as_index=False)["value"].sum()
+    assignment = cfg.get("assignment") or {}
+    od, small_od = drop_small_od(od, float(assignment.get("min_od_flow", 0.0)))
+    logging.info(
+        f"Node pairs: {small_od['pairs_kept']:,} of {small_od['pairs']:,} kept (min {small_od['min_od_flow']}); "
+        f"{small_od['value_moved']:.0f} moved to kept pairs, {small_od['value_lost']:.0f} lost"
+    )
     by_purpose = demand.groupby(["origin_id", "destination_id", "purpose"], as_index=False)["value"].sum()
     by_purpose["share"] = by_purpose["value"] / by_purpose.groupby(["origin_id", "destination_id"])["value"].transform(
         "sum"
     )
     by_purpose[["origin_id", "destination_id", "purpose", "share"]].to_parquet(output_purpose_shares, index=False)
 
-    options = dict(capacity_constrained=True, directed=True)
+    options = dict(
+        capacity_constrained=True,
+        directed=True,
+        residual_tolerance=float(assignment.get("residual_tolerance", 0.0)),
+        min_residual_flow=float(assignment.get("min_residual_flow", 0.0)),
+    )
     result = assign(network, Demand(od), "sequential", include_paths=True, **options)
     paths = result.paths.to_pandas()
     unassigned = result.unassigned.to_pandas()
+    rounds = [result.rounds.to_pandas().assign(**{"pass": 1})]
+    reports = {"pass_1": dict(result.report)}
+    # Link totals in network link order; replaced by the second pass's totals,
+    # which include the first pass's loads.
+    assigned_flows = result.link_flows
 
     if cfg["mode_split"]["pt_overflow"] == "car":
         # Second pass: bus/metro trips that did not fit go by car, on top of the first-pass loads.
-        # TODO: check that tfm treats the network "flow" column as occupied capacity here
-        # (it does for capacity-constrained allocation, per its docs).
         is_pt = mode_of(unassigned.origin_id).isin(["bus", "metro"])
         overflow = unassigned[is_pt].copy()
         if len(overflow):
             for column in ("origin_id", "destination_id"):
                 overflow[column] = overflow[column].str.replace(r"/(bus|metro)$", "/car", regex=True)
             loaded = links[NETWORK_COLUMNS].copy()
-            loaded["capacity"] = loaded["capacity"].replace(np.inf, BIG_CAPACITY)
             loaded = loaded.merge(result.link_flows.to_pandas()[["edge_id", "flow"]], on="edge_id")
             second = assign(Network(loaded), Demand(overflow), "sequential", include_paths=True, **options)
             paths = pd.concat([paths, second.paths.to_pandas()], ignore_index=True)
             unassigned = pd.concat([unassigned[~is_pt], second.unassigned.to_pandas()], ignore_index=True)
+            rounds.append(second.rounds.to_pandas().assign(**{"pass": 2}))
+            reports["pass_2"] = dict(second.report)
+            # tfm counts the network's existing "flow" as occupied capacity and
+            # includes it in the returned link totals.
+            assigned_flows = second.link_flows
 
-    # Recompute link flows from all paths, so the second pass is included.
-    edge_flow = paths[["edge_path", "flow"]].explode("edge_path").groupby("edge_path")["flow"].sum()
+    rounds = pd.concat(rounds, ignore_index=True)
+    rounds.to_parquet(output_rounds, index=False)
+
+    # Link totals from tfm, rather than by exploding the path lists (one Python
+    # object per path element, too many on a large network).
+    edge_flow = pd.Series(
+        assigned_flows["flow"].to_numpy(zero_copy_only=False),
+        index=assigned_flows["edge_id"].to_pandas(),
+    )
     link_flows = links[["edge_id", "layer", "mode", "asset_id", "capacity"]].copy()
     link_flows["flow"] = link_flows["edge_id"].map(edge_flow).fillna(0.0)
     link_flows["utilisation"] = link_flows["flow"] / link_flows["capacity"]
@@ -139,7 +171,9 @@ def main(
     by_mode = journeys.groupby("mode")[["flow", "time_min_total", "length_km_total", "fare_total", "cost_total"]].sum()
     pt_links = link_flows[link_flows.layer.isin(["bus", "metro"])]
     summary = {
-        "demand": float(od.value.sum()),
+        "demand": float(demand.value.sum()),
+        "small_od_pairs": small_od,
+        "loading": {"rounds": len(rounds), **reports},
         "assigned": float(journeys.flow.sum()),
         "unassigned_by_mode": unassigned.groupby("mode")["value"].sum().to_dict(),
         "by_mode": by_mode.to_dict(orient="index"),

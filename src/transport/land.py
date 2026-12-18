@@ -169,3 +169,27 @@ def require_columns(df: pd.DataFrame, columns, name: str) -> None:
     missing = [column for column in columns if column not in df.columns]
     if missing:
         raise ValueError(f"{name} is missing required columns: {missing}")
+
+
+def drop_small_od(od: pd.DataFrame, min_flow: float) -> tuple[pd.DataFrame, dict]:
+    """Drop node pairs with a `value` under min_flow, scaling up each origin's other pairs.
+
+    Each origin node keeps its total unless every one of its pairs is under
+    min_flow; those totals are lost and reported. Assignment time and path
+    output grow with the number of pairs, most of which carry a small
+    fraction of a trip.
+    """
+    keep = od["value"] >= min_flow
+    total = od.groupby("origin_id")["value"].sum()
+    kept = od[keep].copy()
+    kept_total = kept.groupby("origin_id")["value"].sum()
+    kept["value"] *= kept["origin_id"].map(total / kept_total)
+    lost = total[~total.index.isin(kept_total.index)]
+    summary = {
+        "min_od_flow": min_flow,
+        "pairs": len(od),
+        "pairs_kept": len(kept),
+        "value_moved": float(od.loc[~keep, "value"].sum() - lost.sum()),
+        "value_lost": float(lost.sum()),
+    }
+    return kept.reset_index(drop=True), summary

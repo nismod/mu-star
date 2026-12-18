@@ -141,3 +141,21 @@ def test_scenarios_cannot_change_bus_detour_settings(tmp_path, overrides):
     assert read_config(path, scenario="ok")["bus"]["vehicle_capacity"] == 60
     with pytest.raises(ValueError, match="same for all scenarios"):
         read_config(path, scenario="fixed")
+
+
+def test_drop_small_od_keeps_origin_totals():
+    from transport.land import drop_small_od
+
+    od = pd.DataFrame(
+        {
+            "origin_id": ["a", "a", "a", "b"],
+            "destination_id": ["x", "y", "z", "x"],
+            "value": [3.0, 0.5, 0.05, 0.02],
+        }
+    )
+    kept, summary = drop_small_od(od, 0.1)
+    assert kept["destination_id"].tolist() == ["x", "y"]
+    assert kept["value"].sum() == pytest.approx(3.55)
+    assert summary["pairs_kept"] == 2
+    assert summary["value_moved"] == pytest.approx(0.05)
+    assert summary["value_lost"] == pytest.approx(0.02)

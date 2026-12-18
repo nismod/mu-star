@@ -293,6 +293,23 @@ transport_land:
     # now that school trips are modelled explicitly. TODO: sensitivity.
     other_purpose_load_share: 0.12
 
+  # --- Assignment (transport_flow_model, capacity constrained) --------------------
+  assignment:
+    # Node pairs with less demand than this (persons in the period) are
+    # dropped before assignment, and their flow added pro rata to the same
+    # origin's other pairs. On Mauritius, 88% of 865,000 pairs fall under 0.1,
+    # holding 0.5% of trips; keeping them all took 9.5 h and overflowed the
+    # path output.
+    min_od_flow: 0.1
+    # Capacity-constrained assignment loads demand in rounds: each round routes
+    # the demand still pending on least-cost paths among links with capacity
+    # left, and carries what did not fit to the next round. These stop
+    # carrying a pair's remainder once it is small; that flow is reported as
+    # unassigned. 0 for both is exact (every remainder is carried until
+    # nothing more fits).
+    residual_tolerance: 0.0  # share of the pair's demand
+    min_residual_flow: 0.0  # persons
+
   # --- Generalised cost (perceived, MUR per person-trip) -------------------------
   # cost = per_minute * time_min + per_km[mode] * length_km + fare
   # time_min is perceived time: in-vehicle + weighted waiting and walking.
