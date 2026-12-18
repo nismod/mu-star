@@ -31,7 +31,8 @@ dependencies:
   - pdoc
   - pip:
       - -e .[dev]
-      - nismod-snail @ git+https://github.com/nismod/snail@v0.6.0
+      # TODO: pin a snail release before merging; meanwhile a snail checkout next to this one
+      - -e ../snail
       - osmium
       - matplotlib_map_utils
   - plotly>=6

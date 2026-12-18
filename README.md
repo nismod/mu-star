@@ -133,6 +133,15 @@ pixi run example     # run the direct damages workflow on the example data
 pixi shell           # or start a shell in the environment
 ```
 
+For now, both environments install [snail](https://github.com/nismod/snail)
+from a checkout next to this one, `../snail`, as the direct damages workflow
+uses snail's Monte Carlo damage interface before its release:
+
+```shell
+git clone https://github.com/nismod/snail ../snail
+git -C ../snail switch feat/mc-damage-interface
+```
+
 Install `nbstripout` to ensure that no outputs are committed with any jupyter
 notebooks:
 

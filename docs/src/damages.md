@@ -15,14 +15,16 @@ assets on hazard grids and sample damages under uncertainty.
 For each asset layer and each hazard:
 
 1. **Split** each asset on the hazard grid, so each split (piece of a line or
-   polygon, or a point) falls within one grid cell. Splits keep their parent
-   asset's attributes, and their length (lines) or area (polygons) is measured
-   in metres: planar if the assets are in a projected CRS with metre units,
-   otherwise geodesically, on the WGS84 ellipsoid.
+   polygon, or a point) falls within one grid cell, or lies outside the grid.
+   Splits keep their parent asset's attributes, and their length (lines) or
+   area (polygons) is measured in metres: planar if the assets are in a
+   projected CRS with metre units, otherwise geodesically, on the WGS84
+   ellipsoid.
 2. **Look up hazard intensity** for each split, from the grid cell it falls in,
    for every return period and every other hazard dimension (for example
    climate scenario, epoch or climate model). Splits outside the grid, or in
-   cells with no data, are taken to have zero intensity.
+   cells with no data, are taken to have zero intensity. Steps 1 and 2 are one
+   pass of `snail.overlay`, streamed, so layers of any size fit in memory.
 3. **Calculate damages** for each asset type in the layer. The damage
    configuration workbook gives whether the asset type is vulnerable to the
    hazard's intensity metric, the damage curves to use (with weights) and the
@@ -31,8 +33,11 @@ For each asset layer and each hazard:
 ### Uncertainty
 
 Damages are sampled from specified distributions (see
-`snail.damages.calculate_direct_damages` for details) and summarised by
-quantiles. In each sample:
+`snail.damages.DamageModel` and `snail.damages.sample_direct_damages` for
+details) and summarised by quantiles. Each asset type is sampled once: damage
+to each split is sampled, then summed, sample by sample, to assets and to the
+total over all assets of the type, and integrated over return periods to EAD,
+before taking quantiles. In each sample:
 
 - one damage curve is chosen for each asset type, with probability in
   proportion to its weight in the workbook
@@ -43,15 +48,19 @@ quantiles. In each sample:
 - optionally (`hazard_cv`, `eta_sd` in `config/config.yaml`) hazard
   intensity and damage fraction are perturbed for each asset
 
-Curve choice and systemic cost draws are shared across all hazard scenarios, so
-differences between scenarios (e.g. epochs) are not confounded by them.
+Draws are shared across all hazard scenarios: curve choice and systemic cost
+draws for every asset, and each asset's own draws, keyed by its `asset_id`. So
+differences between scenarios (e.g. epochs) are not confounded by sampling
+noise.
 
-One random seed (`damage.seed` in `config/config.yaml`) is used for every snail
-call, across all asset types, layers and hazards, so results are reproducible.
-Because of this, the systemic cost multiplier and curve choice draws are the
-same across asset types, layers and hazards: systemic cost uncertainty is
-economy-wide and perfectly correlated between asset types. Per-asset draws are
-independent.
+One random seed (`damage.seed` in `config/config.yaml`, a required integer) is
+used for every snail call, across all asset types, layers and hazards, so
+results are reproducible. Because of this, the systemic cost multiplier and
+curve choice draws are the same across asset types, layers and hazards:
+systemic cost uncertainty is economy-wide and perfectly correlated between
+asset types. Per-asset draws are independent between assets, but keyed by
+`asset_id` alone, so assets with the same `asset_id` in different layers get
+the same draws.
 
 With two or more weighted curves for an asset type and no other uncertainty,
 quantiles of damage fraction are just values from one curve or the other. When
@@ -182,15 +191,16 @@ For each layer and hazard, under
 `results/damage/layer-{layer}/rp/peril-{peril}/subperil-{subperil}/source-{source}/`:
 
 - `split.gpq`: split geometries (GeoParquet), stored once, with parent asset
-  attributes, `split_id`, grid indices `index_i`/`index_j`, `geom_kind`
-  (`point`, `line`, `polygon` or `other`), `length_m`, `area_m2` and `share`.
-  `share` is the split's fraction of the whole, unsplit asset. Polygons are
-  clipped to the hazard grid, so the shares of a polygon partly outside the
-  grid add up to less than one, and only the part inside can be damaged.
+  attributes, `split_id`, grid cell `cell_i_0`/`cell_j_0` (-1 outside the
+  grid), `geom_kind` (`point`, `line`, `polygon` or `other`), `length_m`,
+  `area_m2` and `share`. `share` is the split's fraction of the whole,
+  unsplit asset. The part of an asset outside the hazard grid is one split,
+  in cell -1, which has zero intensity, so is not damaged.
 - `intensity.zarr`: `intensity` with dimensions `(split, ...hazard dims)`,
-  aligned with the rows of `split.gpq`, and `has_data`, with the hazard
-  dimensions only, which records whether the hazard has any data on its grid
-  for each combination
+  aligned with the rows of `split.gpq` (written together by
+  `snail.io.write_split_dataset`; read them with
+  `snail.io.read_split_dataset`), with `asset_id`, `split_id`, `asset_type`
+  and cell coordinates
 - `damage.zarr`, with groups:
   - `split`: `damage_fraction`, `damage_cost` and `ead`, with dimensions
     `(split, ...scenario dims, return_period, quantile)` (no `return_period`
@@ -202,15 +212,15 @@ For each layer and hazard, under
 
 Splits with zero length or area (slivers) have quantity, and so cost, zero;
 an asset type is only an error if its geometries are of the wrong kind for its
-cost unit. After splitting, `damage_split.py` compares each asset's total split
-length or area with the unsplit asset's (in the same CRS) and logs a warning
-if any differ by more than 0.1%.
+cost unit. After splitting, `damage_exposure.py` compares each asset's total
+split length or area with the unsplit asset's (in the same CRS) and logs a
+warning if any differ by more than 0.1%.
 
 Asset types not vulnerable to a hazard have zero damage. Asset types missing
 from the workbook, or vulnerable but missing curves or costs, have NaN damage
 (or stop the workflow if `config["damage"]["strict"]` is true). Combinations
 of scenario dimensions with no hazard data anywhere on the grid (e.g. a future
-scenario in the baseline epoch) are NaN for every asset type, including those
+scenario in the baseline epoch, read from the hazard store) are NaN for every asset type, including those
 not vulnerable. Assets in cells with no data, or outside the grid, in a
 combination that does have data elsewhere have zero damage.
 
@@ -260,7 +270,8 @@ Each rule runs a script in `workflow/1-damage/`, which can also be run directly
 
 Configuration options are in the `damage` section of `config/config.yaml`,
 including the number of samples (`n_samples`, default 10,000), quantiles
-(default 5%, 50% and 95%) and random seed.
+(default 5%, 50% and 95%), random seed (`seed`, required) and threads for each
+job (`threads`, default 4), used to read hazards and to sample damages.
 
 ### Example
 
@@ -276,17 +287,14 @@ snakemake -c2 example/results/damage/summary.csv --configfile example/config.yam
 - Splits are recalculated for each hazard, even if hazards share a grid.
 - Hazard intensity is the value of the cell a split falls in; there is no
   sub-grid information.
-- Per-split damages are calculated by a separate snail call from per-asset
-  damages (marginal quantiles of each). Splits with zero intensity in all return
-  periods are skipped when curves have zero damage at zero intensity. Measured
-  sampling cost:
-  - time grows with the number of exposed splits × scenario combinations, about
-    18 ms each at 10,000 samples
-  - a 10,000-segment road layer (about 100,000 splits, 5% flooded, 12 scenario
-    combinations × 9 return periods) took about 30 minutes and 2 GB
-  - outputs are held in memory as dense arrays, so layers above about 450,000
-    splits with 12 scenario combinations need more than 8 GB
-  - hazards that affect every split (e.g. wind) are far slower than floods
-- Layer totals across asset types need snail to sample several asset types
-  (with their own curves and costs) in one call, or to return samples.
+- Samples are drawn in chunks of splits (with dask), so sampling memory is
+  bounded, but intensity and quantile outputs for a layer are held in memory.
+  Splits with zero intensity in all return periods are not sampled when
+  curves have zero damage at zero intensity. Hazards that affect every split
+  (e.g. wind) are far slower than floods. Timings have not yet been measured
+  again since moving to `snail.damages.sample_direct_damages`.
+- Layer totals across asset types are not yet reported. Asset types share
+  systemic draws, so their samples could be summed, sample by sample.
+- Missing intensity is filled with zero, and scenarios without hazard data made
+  NaN, in mu-star rather than snail.
 - Impairment curves (loss of function) are not yet used.
