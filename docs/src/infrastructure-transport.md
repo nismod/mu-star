@@ -122,6 +122,7 @@ for example `mode_split.ridership.commute_fraction: {bus: 0.3, metro: 0.3}`.
   scenario (`read_config` raises an error if they are).
 - *Defaults*: the scenarios run by default are listed in
   `default_scenarios`: commute fractions of 0.5 (`central`), 0.3 and 0.7.
+  `bus-70` (70-passenger buses) is defined but not run by default.
 
 **Per-island settings** go in `islands.<island>.overrides`. For example,
 Rodrigues uses distance-band mode shares.
@@ -165,9 +166,9 @@ published value.
 | --- | --- | --- |
 | Bus boardings per day | 412,000 | Reported, 410,000–425,000 (June 2026 parliamentary estimate) |
 | Metro boardings per day | 36,000 | Reported, 35,000–36,000 (July 2026); 42,000 on a recorded weekday (FY 2024/25) |
-| Commute fraction of boardings | 0.5 (scenarios 0.3, 0.7) | **Unknown**: no survey. Sensitivity scenarios |
+| Commute fraction of boardings | 0.5 (scenarios 0.3, 0.7) | Assumption: no survey gives it. Daily bus and metro passengers are about 450,000 (government estimate), which our boardings match; NTC buses carry about 130,000 a day and the metro 35,000–40,000. 38.7% of employed people work outside their district of residence (Census 2022). In a survey of 100 regular commuters to Ebene and Port Louis, 48% went by bus, 46% by car, 5% by motorcycle and 1% by taxi (Vencataya et al., 2018) |
 | Boardings per journey; journeys per commuter | 1.2 bus / 1.1 metro; 2 | Assumption |
-| Walk share, Mauritius | 0.05 | Assumption |
+| Walk share, Mauritius | 0.05 | Assumption, for trips between cells. In a pedestrian survey, 53% never walk to work and 25% walk to work often or always (Doomah et al., 2021). Those answers may include walking to a bus or station, which the model counts as part of the bus or metro trip |
 | Rodrigues shares by distance band | walk / cycle / car / bus | Assumption (no ridership figures; much walking and cycling on short trips) |
 | School shares per level | e.g. secondary: walk 0.15, bus 0.55, metro 0.08 | Assumption |
 
@@ -176,7 +177,7 @@ published value.
 | Parameter | Value | Source / status |
 | --- | --- | --- |
 | Main line headway | 10 min | Published nominal. Sensitivity 10–25 |
-| Branch headway | 15 min | Assumption |
+| Branch headway | 10 min | Metro Express timetable from 12 January 2026: every 10 min on weekdays 07:00–09:00 and 16:00–18:00, 20 min otherwise |
 | Vehicle capacity | 422 | Published maximum (CAF Urbos 100) |
 | Journey-time checks | Port Louis – Curepipe 52, – Rose Hill 23, – Quatre Bornes 29 min | Published itinerary |
 
@@ -184,7 +185,7 @@ published value.
 
 | Parameter | Value | Source / status |
 | --- | --- | --- |
-| Vehicle capacity | 70 | Assumption |
+| Vehicle capacity | 60 (scenario `bus-70`: 70) | Nominal standard bus. High-capacity buses carry 70. NAMA (2022) assumes an average load of 35 |
 | Peak capacity used by other purposes | 12% (`period.other_purpose_load_share`, one value for bus and metro) | Placeholder. Covers purposes other than work and school |
 
 **Fares and costs**
@@ -196,7 +197,8 @@ published value.
 | Metro fares, routing | Rs 32 + Rs 0.8/km | Approximation |
 | Metro fares, reporting | Rs 32 / 38 / 43 / 47 / 52 for stages 1–5 | MECard, 2023 conditions of travel |
 | Value of time | Rs 85/h, all modes | Assumption (range Rs 55–130/h, from 2025 earnings) |
-| Car cost | Rs 6.2 per person-km | Fuel + maintenance ~Rs 8/vehicle-km ÷ 1.3 occupancy |
+| Car occupancy | 1.9 persons per car | Cars and dual-purpose vehicles in the Mauritius transport demand model (Deenapanray and Khadun, 2021). An average over all trips: peak commuting may be lower |
+| Car cost | Rs 4.2 per person-km | Fuel + maintenance ~Rs 8/vehicle-km ÷ 1.9 occupancy |
 
 **Network and disruption settings**
 
@@ -205,6 +207,24 @@ published value.
 | Wait and walk weights; boarding penalty | 1.5, 1.5; 5 min | Assumption |
 | Peak period (work) | 60% of daily trips, 2 h | Assumption |
 | Bus detours: max skipped stops, max detour factor | 3; 4× | Assumption |
+
+**Sources cited above**
+
+- Deenapanray, P.N.K. and Khadun, N.A. (2021). Land transport greenhouse gas
+  mitigation scenarios for Mauritius based on modelling transport demand.
+  *Transportation Research Interdisciplinary Perspectives* 9, 100299.
+- Deenapanray, P.N.K. and Bassi, A. (2022). *Mitigation strategies & actions
+  and mitigation scenarios*. NAMA project, Republic of Mauritius (ELIA).
+- Doomah, Z., Gukhool, O., Bhoojawon, R., Rughooputh, R. and Hurreeram, D.K.
+  (2021). *Understanding pedestrian use of crossing facilities in
+  Mauritius* (K0532). University of Mauritius, Traffic Management and Road
+  Safety Unit.
+- Vencataya, L. et al. (2018). Assessing the causes & impacts of traffic
+  congestion on the society, economy and individual: a case of Mauritius as
+  an emerging economy.
+- Statistics Mauritius (2022). *2022 Population Census: main results*.
+- Ministry of Land Transport (2026). *Annual report on performance, financial
+  year 2025–2026* (NTC passengers).
 
 ### Method
 
