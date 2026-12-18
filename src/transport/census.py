@@ -41,7 +41,31 @@ def match_codes(areas: pd.DataFrame, lookup: pd.DataFrame, district_codes: dict,
     return pd.Series(codes, dtype=object)
 
 
-def compare_jobs_by_district(zones: pd.DataFrame, district_od: pd.DataFrame, tolerance: float) -> pd.DataFrame:
+def scale_jobs_to_districts(zones: pd.DataFrame, district_od: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Scale jobs so each district's share matches its share of census workplaces (CA27 columns).
+
+    The island total and the pattern within each district are kept. All
+    `jobs` and `jobs_<section>` columns are scaled by the district's factor.
+    Districts with census workplaces but no modelled jobs cannot be scaled:
+    they keep zero jobs, and the other districts take their share. Returns
+    the scaled zones and the factor per district.
+    """
+    district = zones["district"].astype(str)
+    jobs = zones.groupby(district)["jobs"].sum()
+    census = district_od.assign(district=district_od["destination_district"].astype(str))
+    census = census.groupby("district")["workers"].sum().reindex(jobs.index).fillna(0.0)
+    census = census.where(jobs > 0, 0.0)
+    target = census / census.sum() * jobs.sum()
+    factor = (target / jobs).where(jobs > 0, 1.0)
+    columns = ["jobs", *(c for c in zones.columns if c.startswith("jobs_") and c != "jobs_model")]
+    scaled = zones.copy()
+    scaled[columns] = scaled[columns].mul(district.map(factor).to_numpy(), axis=0)
+    return scaled, factor.rename("factor")
+
+
+def compare_jobs_by_district(
+    zones: pd.DataFrame, district_od: pd.DataFrame, tolerance: float, column: str = "jobs"
+) -> pd.DataFrame:
     """Modelled jobs by district against census workplace totals (CA27 columns).
 
     zones: district and jobs per zone. district_od: origin_district,
@@ -49,8 +73,10 @@ def compare_jobs_by_district(zones: pd.DataFrame, district_od: pd.DataFrame, tol
     not totals, because jobs are scaled to employed residents and CA27 leaves
     out workplaces that are not stated or off the island. A district is
     flagged when the ratio of its shares is outside [1/tolerance, tolerance].
+    column: the zones' jobs column to compare (e.g. jobs_model, before scaling
+    to districts).
     """
-    jobs = zones.assign(district=zones["district"].astype(str)).groupby("district")["jobs"].sum()
+    jobs = zones.assign(district=zones["district"].astype(str)).groupby("district")[column].sum()
     census = district_od.assign(district=district_od["destination_district"].astype(str))
     census = census.groupby("district")["workers"].sum()
     out = pd.DataFrame({"jobs": jobs, "census_workplaces": census}).fillna(0.0)

@@ -52,7 +52,7 @@ TOSM_PBF = "{data}/incoming/Infrastructure/OpenStreetMap/mauritius-latest.osm.pb
 TOSM_TRANSPORT = "{data}/incoming/Infrastructure/Transport"
 TOSM_ROADS = TOSM_TRANSPORT + "/{island}/road/roads.gpkg"
 TOSM_METRO = TOSM_TRANSPORT + "/mauritius/metro"
-TOSM_SCHOOLS = "{data}/incoming/Education/{island}/schools.gpkg"
+TOSM_SCHOOLS = "{data}/processed/education/{island}/schools.gpkg"
 TOSM_OFFICIAL_PRIMARY = "{data}/incoming/Education/mauritius/geoportal/primary_schools.geojson"
 TOSM_INTERISLAND_NODES = TOSM_TRANSPORT + "/interisland/nodes.gpkg"
 TOSM_WORLDPOP = "{data}/incoming/Population/WorldPop"
@@ -142,7 +142,7 @@ rule transport_open_osm_schools:
     PLACEHOLDER per level (replace by Ministry of Education enrolment).
 
     Test with:
-    snakemake -c1 data/incoming/Education/mauritius/schools.gpkg
+    snakemake -c1 data/processed/education/mauritius/schools.gpkg
     """
     wildcard_constraints:
         island="mauritius|rodrigues",
@@ -152,7 +152,7 @@ rule transport_open_osm_schools:
         script=f"{TOSM_SCRIPTS}/transport_open_osm_schools.py",
     output:
         schools=TOSM_SCHOOLS,
-        summary="{data}/incoming/Education/{island}/schools-summary.json",
+        summary="{data}/processed/education/{island}/schools-summary.json",
     params:
         official=tosm_official_flag,
     shell:

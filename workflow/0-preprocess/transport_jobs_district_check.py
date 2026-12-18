@@ -4,7 +4,8 @@ Jobs come from the economics workflow (economic_jobs_h3), scaled to the
 island's employed residents in transport_zones. CA27 gives the employed
 population by district of workplace (its columns). The comparison is of
 shares, district by district; districts outside the tolerance are flagged
-and printed as a warning. A check only: nothing is adjusted.
+and printed as a warning. It checks the jobs from the economics model
+(`jobs_model`, before any scaling to district workplaces in transport_zones).
 
 Output (csv): district, jobs, census_workplaces, jobs_share, census_share,
 share_ratio, flagged.
@@ -26,7 +27,9 @@ from transport.land import read_config
 def main(zones, district_od, config_path, output):
     cfg = read_config(config_path)
     tolerance = cfg["jobs"]["district_check_tolerance"]
-    table = compare_jobs_by_district(geopandas.read_parquet(zones), pd.read_parquet(district_od), tolerance)
+    zones = geopandas.read_parquet(zones)
+    column = "jobs_model" if "jobs_model" in zones else "jobs"
+    table = compare_jobs_by_district(zones, pd.read_parquet(district_od), tolerance, column=column)
     table.to_csv(output, index=False)
     flagged = table[table["flagged"]]
     if not flagged.empty:

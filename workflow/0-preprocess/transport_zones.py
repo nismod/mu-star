@@ -13,6 +13,11 @@ With jobs.scale_to_employed_residents, the island's jobs are scaled to its
 employed residents, so that jobs and employed residents are in the same units
 (the radiation model adds them) and the island is closed (no commuting
 between islands).
+
+With jobs.scale_to_district_workplaces and --district-od (islands with
+district_od: true), each district's jobs are then scaled to its share of
+census workplaces (CA27 columns), keeping the pattern within the district.
+`jobs_model` keeps the jobs before this step, for the district check.
 """
 
 import click
@@ -22,6 +27,7 @@ import numpy as np
 import pandas as pd
 from pyproj import Transformer
 
+from transport.census import scale_jobs_to_districts
 from transport.land import read_config
 
 
@@ -31,8 +37,9 @@ from transport.land import read_config
 @click.option("--census-zones", required=True)
 @click.option("--island", required=True)
 @click.option("--config", "config_path", default="config/transport/transport.yaml")
+@click.option("--district-od", default="", help="census CA27 district OD (optional)")
 @click.option("--output", required=True)
-def main(residents, jobs, census_zones, island, config_path, output):
+def main(residents, jobs, census_zones, island, config_path, output, district_od):
     cfg = read_config(config_path)
     zones = pd.read_parquet(residents).merge(pd.read_parquet(jobs), on="h3_index", how="outer")
     value_columns = [
@@ -68,6 +75,12 @@ def main(residents, jobs, census_zones, island, config_path, output):
     if cfg["jobs"]["scale_to_employed_residents"]:
         job_columns = ["jobs", *(c for c in zones.columns if c.startswith("jobs_"))]
         zones[job_columns] = zones[job_columns] * zones["employed_residents"].sum() / zones["jobs"].sum()
+    zones["jobs_model"] = zones["jobs"]
+    if cfg["jobs"]["scale_to_district_workplaces"] and district_od:
+        zones, factor = scale_jobs_to_districts(zones, pd.read_parquet(district_od))
+        names = cfg.get("districts", {})
+        listed = ", ".join(f"{names.get(d, d)} x{f:.2f}" for d, f in factor.items())
+        click.echo(f"Jobs scaled to census workplaces by district: {listed}")
 
     # TODO: clip to cfg["study_area"] (main island) once we have an island outline.
     zones = zones.rename(columns={"h3_index": "zone_id"})

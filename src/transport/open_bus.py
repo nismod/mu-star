@@ -634,3 +634,63 @@ def admin_core_name(name: str) -> str:
     text = re.sub(r"\bVCA\b.*$", "", text).strip(" ,")
     text = re.sub(r",\s*(north|south|east|west|central)\s*$", "", text, flags=re.I)
     return text.strip()
+
+
+# --- provided stops: buses per hour ---------------------------------------------
+
+
+def split_route_list(value) -> list[str]:
+    """'37, 37A, 68' -> ['37', '37A', '68']; a single number read as 14.0 -> ['14']."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return []
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return [part.strip() for part in str(value).split(",") if part.strip()]
+
+
+def route_frequency_from_bph(stop_routes: list[list[str]], bph: list[float]) -> tuple[pd.Series, dict]:
+    """Buses per hour of each route, fitted to the buses per hour at each stop.
+
+    The provided stops give buses per hour (BPH) and the routes serving each
+    stop. BPH at a stop is taken as the sum of its routes' frequencies, and the
+    frequencies are the non-negative least-squares fit over all stops. Returns
+    the frequencies (index: route) and fit statistics (r2, rmse, stops, routes).
+    """
+    import numpy as np
+    from scipy.optimize import nnls
+
+    routes = sorted({r for rs in stop_routes for r in rs})
+    column = {r: j for j, r in enumerate(routes)}
+    rows = [i for i, rs in enumerate(stop_routes) if rs]
+    a = np.zeros((len(rows), len(routes)))
+    for k, i in enumerate(rows):
+        for r in stop_routes[i]:
+            a[k, column[r]] = 1.0
+    b = np.asarray(bph, dtype=float)[rows]
+    freq, _ = nnls(a, b)
+    fitted = a @ freq
+    total = ((b - b.mean()) ** 2).sum()
+    stats = {
+        "stops": len(rows),
+        "routes": len(routes),
+        "r2": round(float(1 - ((b - fitted) ** 2).sum() / total), 4) if total else None,
+        "rmse": round(float(np.sqrt(((b - fitted) ** 2).mean())), 3),
+        "routes_fitted_zero": int((freq == 0).sum()),
+    }
+    return pd.Series(freq, index=routes, name="frequency_per_hour"), stats
+
+
+# Fitted headways above this are fit artefacts (a route that shares all its
+# stops with busier ones gets almost no frequency), not service levels.
+MAX_FITTED_HEADWAY_MIN = 180.0
+
+
+def fitted_headway_min(route_id: str, frequency: pd.Series, max_min: float = MAX_FITTED_HEADWAY_MIN) -> float:
+    """Headway of a site route from the fitted frequencies.
+
+    Combined site routes ("24/24A") add their parts' frequencies. NaN if no
+    part was fitted, or the headway would be over `max_min`.
+    """
+    parts = [p for p in str(route_id).split("/") if p in frequency.index]
+    total = float(frequency[parts].sum()) if parts else 0.0
+    return 60.0 / total if total > 0 and 60.0 / total <= max_min else math.nan

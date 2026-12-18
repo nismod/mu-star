@@ -66,7 +66,9 @@ def main(
     rnodes = geopandas.read_parquet(road_nodes)
     stops = geopandas.read_parquet(bus_stops)
     bus = geopandas.read_parquet(bus_segments)
-    stations = geopandas.read_parquet(metro_stations)
+    # One row per station call (station, line): an interchange such as Rose Hill
+    # Central is on two lines. Station nodes and walk links are per station.
+    stations = geopandas.read_parquet(metro_stations).drop_duplicates("station_id")
     metro = geopandas.read_parquet(metro_segments)
     zones = geopandas.read_parquet(zones)
 

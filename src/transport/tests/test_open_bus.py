@@ -170,3 +170,27 @@ def test_route_checks():
     assert open_bus.interpolate_xy(0.0, (0.0, 0.0), 10.0, (10.0, 20.0), 5.0) == (5.0, 10.0)
     assert open_bus.admin_core_name("Town of Port-Louis, Ward 2, West") == "Port-Louis"
     assert open_bus.admin_core_name("Rivière du Poste VCA, East") == "Rivière du Poste"
+
+
+def test_split_route_list():
+    assert open_bus.split_route_list("37, 37A,68") == ["37", "37A", "68"]
+    assert open_bus.split_route_list(14.0) == ["14"]
+    assert open_bus.split_route_list(float("nan")) == []
+
+
+def test_route_frequency_from_bph_recovers_route_frequencies():
+    # Route 1 runs 4 buses/hour, route 2 runs 2: stops served by both see 6.
+    stop_routes = [["1"], ["1", "2"], ["2"], ["1", "2"], []]
+    freq, stats = open_bus.route_frequency_from_bph(stop_routes, [4.0, 6.0, 2.0, 6.0, 9.0])
+    assert freq.to_dict() == pytest.approx({"1": 4.0, "2": 2.0})
+    assert stats["r2"] == pytest.approx(1.0)
+    assert stats["stops"] == 4  # the stop with no routes is left out
+
+
+def test_fitted_headway_min_adds_combined_routes():
+    freq = pd.Series({"24": 2.0, "24A": 1.0, "9": 0.0})
+    assert open_bus.fitted_headway_min("24/24A", freq) == pytest.approx(20.0)
+    assert open_bus.fitted_headway_min("24", freq) == pytest.approx(30.0)
+    assert math.isnan(open_bus.fitted_headway_min("9", freq))
+    assert math.isnan(open_bus.fitted_headway_min("77", freq))
+    assert math.isnan(open_bus.fitted_headway_min("1", pd.Series({"1": 0.1})))  # 600 min: an artefact

@@ -26,18 +26,19 @@ transport_land:
       # Validate / calibrate against census Table CA27 (district to district).
       district_od: true
       inputs:
-        roads: incoming/Infrastructure/Transport/mauritius/road/roads.gpkg
-        bus_stops: incoming/Infrastructure/Transport/mauritius/bus/bus_stops.gpkg
-        bus_routes: incoming/Infrastructure/Transport/mauritius/bus/bus_routes.gpkg
-        bus_route_stops: incoming/Infrastructure/Transport/mauritius/bus/bus_route_stops.csv
-        metro_stations: incoming/Infrastructure/Transport/mauritius/metro/metro_stations.gpkg
-        metro_lines: incoming/Infrastructure/Transport/mauritius/metro/metro_lines.gpkg
-        metro_line_stations: incoming/Infrastructure/Transport/mauritius/metro/metro_line_stations.csv
+        # Roads and metro: prepared from the provided data (`provided` below).
+        roads: processed/transport/mauritius/provided/roads.gpkg
+        bus_stops: processed/transport/mauritius/provided/bus/bus_stops.gpkg
+        bus_routes: processed/transport/mauritius/provided/bus/bus_routes.gpkg
+        bus_route_stops: processed/transport/mauritius/provided/bus/bus_route_stops.csv
+        metro_stations: processed/transport/mauritius/provided/metro_stations.gpkg
+        metro_lines: processed/transport/mauritius/provided/metro_lines.gpkg
+        metro_line_stations: processed/transport/mauritius/provided/metro_line_stations.csv
         # Station-to-station fare stage matrix (operator's conditions of
         # travel): from_station, to_station, stage. Optional (reporting only).
         metro_fare_stages: incoming/Infrastructure/Transport/mauritius/metro/metro_fare_stages.csv
         # Schools: see `school` below.
-        schools: incoming/Education/mauritius/schools.gpkg
+        schools: processed/education/mauritius/schools.gpkg
     rodrigues:
       # Census island codes: 1 Mauritius, 2 Rodrigues, 3 Agalega.
       census_island_code: "2"
@@ -46,25 +47,54 @@ transport_land:
       district_od: false
       # Settings that differ from the national ones. No ridership figures for
       # Rodrigues: fixed shares by distance, with much walking and cycling on
-      # short trips (bus routes and fares exist). TODO: values.
+      # short trips. TODO: values.
+      # PLACEHOLDER: there is no bus network on Rodrigues until stops and
+      # timetables are provided, so the bus share is moved to car. With buses,
+      # the earlier bus shares were 0.20, 0.40 and 0.50.
       overrides:
         mode_split:
           method: bands
           bands:
-            - {max_km: 2,    walk: 0.45, cycle: 0.15, car: 0.20, bus: 0.20, metro: 0.0}
-            - {max_km: 5,    walk: 0.10, cycle: 0.15, car: 0.35, bus: 0.40, metro: 0.0}
-            - {max_km: 1000, walk: 0.00, cycle: 0.05, car: 0.45, bus: 0.50, metro: 0.0}
+            - {max_km: 2,    walk: 0.45, cycle: 0.15, car: 0.40, bus: 0.0, metro: 0.0}
+            - {max_km: 5,    walk: 0.10, cycle: 0.15, car: 0.75, bus: 0.0, metro: 0.0}
+            - {max_km: 1000, walk: 0.00, cycle: 0.05, car: 0.95, bus: 0.0, metro: 0.0}
       inputs:
-        roads: incoming/Infrastructure/Transport/rodrigues/road/roads.gpkg
-        bus_stops: incoming/Infrastructure/Transport/rodrigues/bus/bus_stops.gpkg
-        bus_routes: incoming/Infrastructure/Transport/rodrigues/bus/bus_routes.gpkg
-        bus_route_stops: incoming/Infrastructure/Transport/rodrigues/bus/bus_route_stops.csv
+        roads: processed/transport/rodrigues/provided/roads.gpkg
+        # No bus data for Rodrigues yet (14 route lines only, no stops or times):
+        # no bus network. TODO: ask for stops and timetables.
+        bus_stops: null
+        bus_routes: null
+        bus_route_stops: null
         # No metro on Rodrigues.
         metro_stations: null
         metro_lines: null
         metro_line_stations: null
         metro_fare_stages: null
-        schools: incoming/Education/rodrigues/schools.gpkg
+        schools: processed/education/rodrigues/schools.gpkg
+
+  # --- Provided road and metro data ----------------------------------------------
+  # A snapshot of the delivered data (README.md in the folder lists sources and
+  # choices). transport_provided_roads and transport_provided_metro turn it into
+  # the island inputs above, under processed/transport/{island}/provided/. The
+  # OpenStreetMap fallback (transport_open_osm_roads, _metro) is not used for these.
+  provided:
+    roads:
+      mauritius: "incoming/Infrastructure/Transport 20261216/mauritius/road/Road_Edges.shp"
+      rodrigues: "incoming/Infrastructure/Transport 20261216/rodrigues/road/Rod_Roads.shp"
+    metro:
+      # Track sections, station to station, referred to by row order.
+      sections: "incoming/Infrastructure/Transport 20261216/mauritius/metro/Light_distance.shp"
+      stations: "incoming/Infrastructure/Transport 20261216/mauritius/metro/Metro_Stations.shp"
+      line_stations: "incoming/Infrastructure/Transport 20261216/mauritius/metro/line-stations.csv"
+    # Mauritius buses (snapshot `Transport 20261216`, mauritius/bus/; README):
+    # routes, stop order, times, fare stages and headways scraped from
+    # www.mauritius-buses.com into `cache` (transport_open_bus_fetch); stops located with OSM and the provided
+    # stop points; the provided buses per hour fill missing headways. Parsed,
+    # located and final files go to processed/transport/mauritius/provided/bus/.
+    bus:
+      cache: "incoming/Infrastructure/Transport 20261216/mauritius/bus/mauritius-buses.com"
+      stops: "incoming/Infrastructure/Transport 20261216/mauritius/bus/BUS_STOP_FINAL.shp"
+      stops_bph: "incoming/Infrastructure/Transport 20261216/mauritius/bus/Bus_Stop_Buses_Per_Hour.xlsx"
 
   # --- National inputs (schemas: docs/src/infrastructure-transport.md) ----------
   inputs:
@@ -79,7 +109,7 @@ transport_land:
     #   district (the section heading the row is printed under, or blank),
     #   area_name, row_type (aggregate | area), employed (Currently active ->
     #   Employed), and optionally population_16_plus.
-    census_table: incoming/Socio-economic/Census/2022/CA1-employment-by-area.csv
+    census_table: processed/socio-economic/census/2022/CA1-employment-by-area.csv
     census_columns:     # map transcription headers to our names
       area_name: area_name
       district_name: district
@@ -93,11 +123,11 @@ transport_land:
     # and their localities. Columns: zone_id (code), zone_name, district_code.
     # Areas are matched to codes by name within their district (accents,
     # case and punctuation ignored); name_overrides fixes the rest.
-    census_zone_codes: incoming/Socio-economic/Census/2022/appendix-ii-iv-area-codes.csv
+    census_zone_codes: processed/socio-economic/census/2022/appendix-ii-iv-area-codes.csv
     census_name_overrides: {}  # "printed name|district": "code"
     # Boundaries of the Municipal Wards / Village Council Areas and Rodrigues
     # regions, with the 4-digit code. TODO: source.
-    census_boundaries: incoming/Socio-economic/Census/2022/census-areas.gpkg
+    census_boundaries: processed/socio-economic/census/2022/census-areas.gpkg
     census_boundaries_zone_id: zone_id
     # OpenStreetMap does not map two tabulated areas, Vacoas-Phoenix Wards 5
     # and 6 West (codes 1735, 1736). If true, the unmapped part of the town is
@@ -111,7 +141,7 @@ transport_land:
     # p. 349): employed population by district of residence (rows) and district
     # of workplace (columns), with sex and age breakdowns. Transcribed from the
     # PDF to a CSV with one row per residence district x sex x age group.
-    census_district_od: incoming/Socio-economic/Census/2022/CA27-residence-by-workplace-district.csv
+    census_district_od: processed/socio-economic/census/2022/CA27-residence-by-workplace-district.csv
     census_district_od_layout:
       residence_column: residence_district
       sex_column: sex
@@ -161,8 +191,15 @@ transport_land:
     # Check jobs per district against the census workplace totals (CA27
     # columns, islands with district_od: true). Districts whose share of jobs
     # differs from their share of census workplaces by more than this ratio
-    # (outside [1/x, x]) are flagged. A check only: jobs are not adjusted.
+    # (outside [1/x, x]) are flagged. Checks the economics model's jobs,
+    # before the scaling below.
     district_check_tolerance: 1.25
+    # STOPGAP (2026-12-17): the economics model puts 67% of Mauritius jobs in
+    # 10 cells and every district fails the check above. Until that is fixed,
+    # scale each district's jobs to its share of census workplaces (CA27),
+    # keeping the model's pattern within the district. Islands with
+    # district_od: true only. Set false to use the model's jobs as they are.
+    scale_to_district_workplaces: true
 
   # --- OD estimation: radiation model -----------------------------------------
   radiation:
@@ -350,6 +387,9 @@ transport_land:
     # computed once per island).
     speed_factor: 0.7
     dwell_min: 0.5
+    # Stops further than this from their road node are kept, but listed in
+    # networks/bus/stops-snap-review.csv (usually located only to a village).
+    max_snap_m: 200
   metro:
     # Metro Express: 18 CAF Urbos 100 vehicles, ~422 passengers each (max,
     # incl. standing). Main line Place d'Armes (Port Louis) - Curepipe Central,
@@ -362,12 +402,13 @@ transport_land:
       - {from: Place d'Armes, to: Rose Hill Central, minutes: 23}
       - {from: Place d'Armes, to: Quatre Bornes Central, minutes: 29}
     default_speed_kph: 30  # used where run times are missing
-    # Peak headway by line (line_id in metro_line_stations.csv). Nominal 10 min
-    # on the main line; the Rose Hill - Reduit branch is a model assumption
-    # (published 10-15 min Mon-Thu, 20-25 min Fri-Sun). Sensitivity 10-25 min.
+    # Peak headway by line (line_id in metro_line_stations.csv). Metro Express
+    # timetable from 12 January 2026 (snapshot Transport 20261216): main line
+    # every 10 min on weekdays 06:00-18:00; Reduit line every 10 min on
+    # weekdays 07:00-09:00 and 16:00-18:00, 20 min otherwise. Sensitivity 10-25 min.
     headway_min:
       main: 10  # sensitivity 10-25 for both lines
-      branch: 15
+      branch: 10
     default_headway_min: 10
 
   # --- Criticality --------------------------------------------------------------
@@ -431,7 +472,7 @@ transport_land:
     # census population volume, children by single year of age or 5-year band
     # per Municipal Ward / Village Council Area). Transcribed CSV columns:
     # area_name, district, row_type, age_band, children.
-    children_table: incoming/Socio-economic/Census/2022/children-by-area-age.csv
+    children_table: processed/socio-economic/census/2022/children-by-area-age.csv
     # Levels: which age bands go to which school level (enrolment rates are
     # applied on top).
     levels:

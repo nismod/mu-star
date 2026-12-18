@@ -75,3 +75,24 @@ def test_pipeline(toy):
     metro = journeys[journeys["mode"] == "metro"]
     assert len(metro) > 0
     assert metro["fare"].between(32, 52).all()
+
+
+@pytest.fixture(scope="module")
+def toy_no_bus(tmp_path_factory):
+    """The toy with no bus data (as on Rodrigues for now): empty bus outputs, no bus share."""
+    root = tmp_path_factory.mktemp("toy-no-bus")
+    inputs = write_inputs(root / "in")
+    shares = {"walk": 0.10, "cycle": 0.0, "car": 0.80, "bus": 0.0, "metro": 0.10}
+    config = write_config(root / "cfg.yaml", overrides={"mode_split.method": "shares", "mode_split.shares": shares})
+    out = root / "out"
+    run_chain(config, inputs, out, n_batches=2, buses=False)
+    return out
+
+
+def test_pipeline_without_buses(toy_no_bus):
+    out = toy_no_bus
+    assert pd.read_parquet(out / "bus-segments.gpq").empty
+    base = json.loads((out / "base.json").read_text())
+    assert base["assigned"] == pytest.approx(base["demand"])
+    crit = pd.read_csv(out / "crit.csv")
+    assert crit["evaluated"].all()

@@ -38,23 +38,23 @@ config, not the scripts.
 
 | # | Dataset | Used for | Source | Status | Location under `{data}/` |
 | --- | --- | --- | --- | --- | --- |
-| 1 | Census Table CA1: employed by area, with total population | employed residents (trip origins) | 2022 census workbooks: Vol. VII sheet CA1; population from Vol. II sheet D2 | **open** (`transport_open_census_tables`) | `incoming/Socio-economic/Census/2022/CA1-employment-by-area.csv` |
-| 2 | Census area codes | matching area names to codes; district and island | Vol. VII Appendix II; Rodrigues regions from Appendix IV with synthetic codes 2101–2106 (none are published) | **open** (`transport_open_census_tables`) | `incoming/Socio-economic/Census/2022/appendix-ii-iv-area-codes.csv` |
-| 3 | Census area boundaries | spreading area totals over WorldPop | OpenStreetMap admin boundaries (levels 8 and 9), matched to the codes. Not official census boundaries | **open** (`transport_open_census_boundaries`) | `incoming/Socio-economic/Census/2022/census-areas.gpkg` |
-| 4 | Census Table CA27: residence × workplace district | calibrating and validating journeys to work | Vol. VII sheet CA27 | **open** (`transport_open_census_tables`) | `incoming/Socio-economic/Census/2022/CA27-residence-by-workplace-district.csv` |
-| 5 | Children by area and age band | origins of school trips | Vol. II sheet D2 (5-year bands); 10–11 and 12–14 split using district single-year shares from D1 | **open** (`transport_open_census_tables`) | `incoming/Socio-economic/Census/2022/children-by-area-age.csv` |
+| 1 | Census Table CA1: employed by area, with total population | employed residents (trip origins) | 2022 census workbooks: Vol. VII sheet CA1; population from Vol. II sheet D2 | **open** (`transport_open_census_tables`) | `processed/socio-economic/census/2022/CA1-employment-by-area.csv` |
+| 2 | Census area codes | matching area names to codes; district and island | Vol. VII Appendix II; Rodrigues regions from Appendix IV with synthetic codes 2101–2106 (none are published) | **open** (`transport_open_census_tables`) | `processed/socio-economic/census/2022/appendix-ii-iv-area-codes.csv` |
+| 3 | Census area boundaries | spreading area totals over WorldPop | OpenStreetMap admin boundaries (levels 8 and 9), matched to the codes. Not official census boundaries | **open** (`transport_open_census_boundaries`) | `processed/socio-economic/census/2022/census-areas.gpkg` |
+| 4 | Census Table CA27: residence × workplace district | calibrating and validating journeys to work | Vol. VII sheet CA27 | **open** (`transport_open_census_tables`) | `processed/socio-economic/census/2022/CA27-residence-by-workplace-district.csv` |
+| 5 | Children by area and age band | origins of school trips | Vol. II sheet D2 (5-year bands); 10–11 and 12–14 split using district single-year shares from D1 | **open** (`transport_open_census_tables`) | `processed/socio-economic/census/2022/children-by-area-age.csv` |
 | 6 | Total population by area | scaling WorldPop to people | Vol. II sheet D2 | **open** (the `population` column of item 1) | column in item 1 |
 | 7 | WorldPop gridded population | spatial pattern within areas | WorldPop Global2 R2025A, 2022, 100 m constrained (CC BY 4.0) | **open** (`transport_open_osm_worldpop_total`) | `incoming/Population/WorldPop/mus_ppp_2022_constrained.tif` |
 | 8 | Jobs per H3 cell | jobs (trip destinations) | mu-star economics workflow, rule `economic_jobs_h3`: 2022 census employment by section (Vol. VII, CA3) shared out by each cell's share of the section's modelled output (pinned BHM model run) | mu-star (see the economics chapter) | `processed/economy/{zoning}/jobs.parquet` |
 | 9 | *(no longer used: output per worker; jobs now come from item 8)* | | | | |
-| 10 | Schools | destinations of school trips | Official geoportal primary school list plus OpenStreetMap; no enrolment, so placeholder capacities. Ministry of Education list still wanted | **open fallback** (`transport_open_osm_schools`) | `incoming/Education/{island}/schools.gpkg` |
-| 11 | Road network | car routing, bus mapping, criticality assets | provided; else OpenStreetMap (ODbL) | **open fallback** (`transport_open_osm_roads`) | `incoming/Infrastructure/Transport/{island}/road/roads.gpkg` |
-| 12 | Bus stops | bus network | provided; else www.mauritius-buses.com (transcribed from NLTA timetables, no explicit reuse licence) with stop locations from OpenStreetMap. Locations are approximate | **open fallback** (`transport_open_bus_write`) | `incoming/Infrastructure/Transport/{island}/bus/bus_stops.gpkg` |
-| 13 | Bus routes and frequencies | bus network, capacity | provided; else www.mauritius-buses.com (transcribed from NLTA timetables, no explicit reuse licence) with stop locations from OpenStreetMap | **open fallback** (`transport_open_bus_write`) | `incoming/Infrastructure/Transport/{island}/bus/bus_routes.gpkg` |
-| 14 | Bus route stop sequences, timings, fare stages | bus network, fares | provided; else www.mauritius-buses.com (transcribed from NLTA timetables, no explicit reuse licence) with stop locations from OpenStreetMap | **open fallback** (`transport_open_bus_write`) | `incoming/Infrastructure/Transport/{island}/bus/bus_route_stops.csv` |
-| 15 | Metro stations | metro network | provided; else OpenStreetMap | **open fallback** (`transport_open_osm_metro`) | `incoming/Infrastructure/Transport/mauritius/metro/metro_stations.gpkg` |
-| 16 | Metro lines | metro network | provided; else OpenStreetMap | **open fallback** (`transport_open_osm_metro`) | `incoming/Infrastructure/Transport/mauritius/metro/metro_lines.gpkg` |
-| 17 | Metro line station order and run times | metro network | OpenStreetMap route relations (order only; no run times) | **open fallback** (`transport_open_osm_metro`) | `incoming/Infrastructure/Transport/mauritius/metro/metro_line_stations.csv` |
+| 10 | Schools | destinations of school trips | Official geoportal primary school list plus OpenStreetMap; no enrolment, so placeholder capacities. Ministry of Education list still wanted | **open fallback** (`transport_open_osm_schools`) | `processed/education/{island}/schools.gpkg` |
+| 11 | Road network | car routing, bus mapping, criticality assets | provided (OSM-derived, RDA classification, modelled AADT): Mauritius `Road_Edges`, Rodrigues `Rod_Roads`, in the snapshot `incoming/Infrastructure/Transport 20261216/` (README there); OpenStreetMap fallback `transport_open_osm_roads` not used | **provided** (`transport_provided_roads`) | `processed/transport/{island}/provided/roads.gpkg` |
+| 12 | Bus stops | bus network | www.mauritius-buses.com stop order, times, fare stages and headways (transcribed from NLTA timetables, no explicit reuse licence), stops located with OpenStreetMap and the provided stop points (`BUS_STOP_FINAL`); the provided route tables' coordinates are not used (Nominatim, unusable). Locations are approximate. Rodrigues: none yet | **provided + open** (`transport_open_bus_write`; snapshot `Transport 20261216`, `mauritius/bus/`) | `processed/transport/mauritius/provided/bus/bus_stops.gpkg` |
+| 13 | Bus routes and frequencies | bus network, capacity | www.mauritius-buses.com stop order, times, fare stages and headways (transcribed from NLTA timetables, no explicit reuse licence), stops located with OpenStreetMap and the provided stop points (`BUS_STOP_FINAL`); the provided route tables' coordinates are not used (Nominatim, unusable); headways missing on the site are fitted to the provided buses per hour at each stop. Rodrigues: none yet | **provided + open** (`transport_open_bus_write`; snapshot `Transport 20261216`, `mauritius/bus/`) | `processed/transport/mauritius/provided/bus/bus_routes.gpkg` |
+| 14 | Bus route stop sequences, timings, fare stages | bus network, fares | www.mauritius-buses.com stop order, times, fare stages and headways (transcribed from NLTA timetables, no explicit reuse licence), stops located with OpenStreetMap and the provided stop points (`BUS_STOP_FINAL`); the provided route tables' coordinates are not used (Nominatim, unusable). Rodrigues: none yet | **provided + open** (`transport_open_bus_write`; snapshot `Transport 20261216`, `mauritius/bus/`) | `processed/transport/mauritius/provided/bus/bus_route_stops.csv` |
+| 15 | Metro stations | metro network | provided station points (`Metro_Stations`), in the snapshot `incoming/Infrastructure/Transport 20261216/` (README there) | **provided** (`transport_provided_metro`) | `processed/transport/mauritius/provided/metro_stations.gpkg` |
+| 16 | Metro lines | metro network | provided track sections (`Light_distance`), joined per line, in the snapshot `incoming/Infrastructure/Transport 20261216/` (README there) | **provided** (`transport_provided_metro`) | `processed/transport/mauritius/provided/metro_lines.gpkg` |
+| 17 | Metro line station order and run times | metro network | curated `line-stations.csv` in the snapshot `incoming/Infrastructure/Transport 20261216/` (README there); run times from the Rose Hill - Port Louis timetable | **provided** (`transport_provided_metro`) | `processed/transport/mauritius/provided/metro_line_stations.csv` |
 | 18 | Metro fare stage matrix | exact metro fares | Metro Express conditions of travel (2023) | transcribe | `incoming/Infrastructure/Transport/mauritius/metro/metro_fare_stages.csv` |
 | 19 | Inter-island services | inter-island flows and criticality | MSC sailing schedules; airline schedules | build | `incoming/Infrastructure/Transport/interisland/links.csv` |
 | 20 | Airports and ports | inter-island network | OpenStreetMap aerodromes; ports from a short documented list located in OSM | **open fallback** (`transport_open_osm_interisland_nodes`) | `incoming/Infrastructure/Transport/interisland/nodes.gpkg` |
@@ -80,7 +80,18 @@ by hand at the same location is used as it is. What to know about them:
 - *Bus* (`transport_open_bus.smk`, Mauritius only): 282 routes with stop
   order, scheduled minutes between stops and, for 87% of stop rows, official
   fare stages, read from www.mauritius-buses.com (about 1,080 pages, fetched
-  once at one request per second and cached).
+  once at one request per second and cached in the snapshot
+  `incoming/Infrastructure/Transport 20261216/mauritius/bus/`, with the provided stop files).
+  Parsed, located and final files go to
+  `processed/transport/mauritius/provided/bus/`.
+  - The provided route tables (`All_Bus_Routes_GPS_*.csv`) are the same 282
+    route sequences, geocoded with Nominatim: 11% of points are missing and
+    5% fall outside Mauritius, so they are not used. The provided stop
+    points (`BUS_STOP_FINAL`, 1,342, of which 97 official) are snap targets
+    alongside OSM bus stops (`+provided_stop_snap`,
+    `+provided_official_snap`). Use their geometry: 409 have latitude and
+    longitude 0, and the 97 official points are tagged `rodrigues` although
+    they lie on Mauritius.
   - **Stop locations are approximate.** The site has no coordinates, so
     stops are located by name against OpenStreetMap. `location_quality`
     records how: 1 = a named OSM bus stop (9% of stops); 2 = a named feature
@@ -89,14 +100,29 @@ by hand at the same location is used as it is. What to know about them:
     for levels 2–4, and some are much worse.
   - 41 of 767 stops could not be located and are left out. Two routes are
     dropped for having fewer than two located stops.
-  - Headways are the published average frequency, not the peak, and are
-    missing for 58 lines (the config default applies).
+  - Headways are the published average frequency, not the peak. Where the
+    site gives none (58 lines), route frequencies are fitted (non-negative
+    least squares) to the provided buses per hour at each stop
+    (`Bus_Stop_Buses_Per_Hour.xlsx`; `headway_rule = provided_bph_fit`).
+    The fit reproduces the stop values (R² 0.9998); fitted headways over
+    180 minutes are fit artefacts and are not used. This fills 43 routes;
+    15 keep the config default. `headway-check.csv` compares the two sources:
+    where both exist, the median ratio is 0.99 and 71% agree within 20%.
+    Neither is a confirmed peak value.
+  - Run of 2026-12-16: 158 stops moved onto a provided stop point (17 of
+    them official) and 87 onto an OSM bus stop. 102 of 726 stops are over
+    200 m from their road node, 87 of them located only to quality 4
+    (`networks/bus/stops-snap-review.csv`). 654 of 6,870 segments have both
+    stops on the same road node, so they use no road edges.
   - The site has no explicit reuse licence. Confirm with its owner before
     publishing derived files. Official NLTA stop coordinates or a GTFS feed
     would replace all of this.
-  - Rodrigues buses are not covered: its bus inputs must be provided.
+  - Rodrigues has no bus network yet: the provided data have 14 route lines
+    but no stops or times. Its bus inputs are null, `transport_bus_network`
+    writes empty outputs, and the bus share of the Rodrigues mode-split
+    bands is moved to car (placeholder).
 - *School enrolment* by district and level (Digest of Education Statistics
-  2025) is written to `incoming/Education/enrolment-by-district-level.csv`.
+  2025) is written to `processed/education/enrolment-by-district-level.csv`.
   No school-by-school enrolment is published. It is not yet used to scale
   the placeholder school capacities.
 - *Inter-island traffic* (`traffic-published.csv`): Mauritius–Rodrigues
@@ -346,11 +372,15 @@ the contract between rules, and with the viewer.
 
 | File | Rule | Columns |
 | --- | --- | --- |
-| `zones/{zoning}/zones.geoparquet` | `transport_zones` | `zone_id` (= H3 cell), `population`, `employed_residents`, `jobs` (scaled to the island's employed residents), `output`, `jobs_<sector>`, `census_zone_id`, `district`, `island_code`, geometry (Point: zone centroid) |
-| `zones/{zoning}/jobs-district-check.csv` | `transport_jobs_district_check` | `district`, `jobs`, `census_workplaces`, `jobs_share`, `census_share`, `share_ratio`, `flagged` (Mauritius only: CA27 workplace columns) |
+| `zones/{zoning}/zones.geoparquet` | `transport_zones` | `zone_id` (= H3 cell), `population`, `employed_residents`, `jobs` (scaled to the island's employed residents, then on Mauritius to CA27 workplaces by district), `jobs_model` (before the district scaling), `output`, `jobs_<sector>`, `census_zone_id`, `district`, `island_code`, geometry (Point: zone centroid) |
+| `zones/{zoning}/jobs-district-check.csv` | `transport_jobs_district_check` | `district`, `jobs`, `census_workplaces`, `jobs_share`, `census_share`, `share_ratio`, `flagged` (Mauritius only: CA27 workplace columns; compares `jobs_model`) |
+| `provided/roads.gpkg` (layer `edges`), `provided/roads-summary.json` | `transport_provided_roads` | item 11 schema plus `ref`, `maxspeed_kph` (kept for reference; speeds come from class defaults), `aadt` (modelled), `highway`, `source_row`; summary: km by class, km not drivable, duplicate lines and components dropped |
+| `provided/metro_stations.gpkg`, `provided/metro_lines.gpkg`, `provided/metro_line_stations.csv` | `transport_provided_metro` | items 15-17 schemas (Mauritius only) |
+| `figures/system-diagram.png` | `transport_system_diagram` | map of the built road network by class, metro lines and stations, with a metro corridor panel |
 | `networks/road/edges.geoparquet` | `transport_road_network` | input columns plus `length_km`, `speed_kph`, `capacity_vph`, `time_min`; LineString |
 | `networks/road/nodes.geoparquet` | `transport_road_network` | `node_id`, geometry (Point) |
-| `networks/bus/stops.geoparquet` | `transport_bus_network` | input columns plus `road_node`, `snap_m` |
+| `networks/bus/stops.geoparquet` | `transport_bus_network` | input columns plus `road_node`, `snap_m` (empty with no bus data) |
+| `networks/bus/stops-snap-review.csv` | `transport_bus_network` | stops over `bus.max_snap_m` (200 m) from their road node, kept but listed |
 | `networks/bus/segments.geoparquet` | `transport_bus_network` | `segment_id` (`<route>/<direction>/<seq>`), `route_id`, `direction`, `seq`, `from_stop`, `to_stop`, `road_edge_ids` (list), `length_km`, `time_min`, `time_source` (`timetable` or `road`), `headway_min`, `vehicle_capacity`, `stage_from`, `stage_to`; LineString |
 | `networks/bus/detours.parquet` | `transport_bus_detours` | one row per road edge that buses use, failed on its own: `road_edge_id`, `changes` (list of {`segment_id`, `time_min`, `length_km`}: detoured bus segments), `skipped_stops` (list of {`route_id`, `direction`, `stop_id`}), `cut_segments` (list of segment ids). Same for every scenario |
 | `networks/car/{zoning}/links.parquet` | `transport_car_network` | car base network for the road skim (no scenario settings): `edge_id`, `edge_from`, `edge_to`, `layer` (`road`, `car_connector`), `mode`, `asset_id`, `length_km`, `time_min` (free flow) |

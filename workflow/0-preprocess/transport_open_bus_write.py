@@ -8,7 +8,9 @@ Outputs (exact schemas of docs/src/transport-data.md, items 12-14):
                           village, location_quality (1 best .. 4), location_source
     bus_routes.gpkg       route_id (short name as printed: 198, 101A, 24/24A), name
                           ("origin - destination"), operator, headway_min (rule in
-                          transport.open_bus.headway_min; blank -> bus.default_headway_min),
+                          transport.open_bus.headway_min; where the site gives none, the
+                          frequency fitted to the provided buses per hour at each stop,
+                          rule provided_bph_fit; blank -> bus.default_headway_min),
                           geometry None
     bus_route_stops.csv   route_id, direction (0/1), stop_sequence (1..n, renumbered over
                           the located stops), stop_id, time_to_next_min (difference of the
@@ -18,6 +20,8 @@ Outputs (exact schemas of docs/src/transport-data.md, items 12-14):
                           be aligned to the stop list)
     --dropped CSV         routes / directions dropped (fewer than two located stops) and
                           stops removed from routes because they could not be located
+    --headway-check CSV   route_id, headway_min (site), headway_rule, fitted_headway_min
+                          (from the provided buses per hour), ratio (site / fitted)
     --summary JSON        counts
 
 Sources: www.mauritius-buses.com (from the NLTA timetables, "Data provided without
@@ -42,10 +46,38 @@ from transport import open_bus
 @click.option("--output-routes", required=True, help="bus_routes.gpkg")
 @click.option("--output-route-stops", required=True, help="bus_route_stops.csv")
 @click.option("--dropped", required=True, help="CSV of dropped routes and stops")
+@click.option("--provided-bph", required=True, help="provided buses per hour at each stop (xlsx: id, routes, BPH)")
+@click.option("--headway-check", required=True, help="CSV comparing site and fitted headways")
 @click.option("--summary", required=True, help="summary JSON")
-def main(lines_csv, line_stops_csv, located_csv, output_stops, output_routes, output_route_stops, dropped, summary):
+def main(
+    lines_csv,
+    line_stops_csv,
+    located_csv,
+    output_stops,
+    output_routes,
+    output_route_stops,
+    dropped,
+    provided_bph,
+    headway_check,
+    summary,
+):
     lines = pd.read_csv(lines_csv, dtype={"route_id": str})
-    lines = lines[~lines["is_metro"].astype(bool)]
+    lines = lines[~lines["is_metro"].astype(bool)].copy()
+
+    # Frequencies fitted to the provided buses per hour: a check on the site's
+    # headways, and the headway where the site gives none.
+    bph = pd.read_excel(provided_bph, header=None, names=["id", "routes", "bph"])
+    frequency, fit = open_bus.route_frequency_from_bph(
+        [open_bus.split_route_list(v) for v in bph["routes"]], bph["bph"].astype(float).tolist()
+    )
+    lines["fitted_headway_min"] = [open_bus.fitted_headway_min(r, frequency) for r in lines["route_id"]]
+    check = lines[["route_id", "headway_min", "headway_rule", "fitted_headway_min"]].assign(
+        ratio=lambda d: d["headway_min"] / d["fitted_headway_min"]
+    )
+    check.to_csv(headway_check, index=False)
+    fill = lines["headway_min"].isna() & lines["fitted_headway_min"].notna()
+    lines.loc[fill, "headway_min"] = lines.loc[fill, "fitted_headway_min"]
+    lines.loc[fill, "headway_rule"] = "provided_bph_fit"
     seq = pd.read_csv(line_stops_csv, dtype={"route_id": str, "site_stop_id": str})
     located = pd.read_csv(located_csv, dtype={"site_stop_id": str})
     ok = set(located["site_stop_id"])
@@ -124,6 +156,9 @@ def main(lines_csv, line_stops_csv, located_csv, output_stops, output_routes, ou
         "stops_by_quality": stops["location_quality"].value_counts().sort_index().to_dict(),
         "fare_stage_share": round(float(staged.mean()), 3),
         "routes_without_headway": int(routes["headway_min"].isna().sum()),
+        "headway_filled_from_provided_bph": int(fill.sum()),
+        "headway_site_over_fitted_median": round(float(check["ratio"].median()), 2),
+        "provided_bph_fit": fit,
         "time_to_next_min_missing_non_last": int(
             route_stops.groupby(["route_id", "direction"])["time_to_next_min"]
             .apply(lambda s: s.iloc[:-1].isna().sum())

@@ -17,7 +17,7 @@ The digests below are the latest issues found on
 2026-11-15; update the file names when newer issues are published.
 
 Run all with:
-    snakemake -c1 data/incoming/Education/enrolment-by-district-level.csv \
+    snakemake -c1 data/processed/education/enrolment-by-district-level.csv \
         data/incoming/Infrastructure/Transport/interisland/traffic-published.csv
 """
 
@@ -40,7 +40,7 @@ OS_DOWNLOADS = {
 
 OS_EDUCATION_YEAR = 2025
 
-OS_OUT_EDU = "{data}/incoming/Education"
+OS_OUT_EDU = "{data}/processed/education"
 OS_OUT_IIT = "{data}/incoming/Infrastructure/Transport/interisland"
 
 
@@ -75,7 +75,7 @@ rule transport_open_stats_enrolment:
     school capacities. The digest publishes no school-by-school list.
 
     Test with:
-    snakemake -c1 data/incoming/Education/enrolment-by-district-level.csv
+    snakemake -c1 data/processed/education/enrolment-by-district-level.csv
     """
     input:
         digest=f"{OS_STATS}/Digest_Edu_Yr2025_150426.xlsx",

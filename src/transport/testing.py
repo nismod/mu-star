@@ -209,10 +209,14 @@ def _cmd(script: Path, *flags: str, **options) -> list[str]:
     return args
 
 
-def script_chain(config: str | Path, inputs: str | Path, outputs: str | Path, n_batches: int = 2) -> list[list[str]]:
+def script_chain(
+    config: str | Path, inputs: str | Path, outputs: str | Path, n_batches: int = 2, buses: bool = True
+) -> list[list[str]]:
     """Script paths and arguments, from the road network to the criticality summary.
 
     Output file names are short; see the Snakemake rules for the real layout.
+    With ``buses=False`` the bus network gets no inputs, as on an island with no
+    bus data, and writes empty outputs.
     """
     i, o = Path(inputs), Path(outputs)
     p0, p2 = REPO / "workflow" / "0-preprocess", REPO / "workflow" / "2-losses"
@@ -231,13 +235,20 @@ def script_chain(config: str | Path, inputs: str | Path, outputs: str | Path, n_
         _cmd(
             p0 / "transport_bus_network.py",
             **common,
-            stops=i / "bus_stops.gpkg",
-            routes=i / "bus_routes.gpkg",
-            route_stops=i / "bus_route_stops.csv",
+            **(
+                {
+                    "stops": i / "bus_stops.gpkg",
+                    "routes": i / "bus_routes.gpkg",
+                    "route_stops": i / "bus_route_stops.csv",
+                }
+                if buses
+                else {}
+            ),
             road_edges=o / "road-edges.gpq",
             road_nodes=o / "road-nodes.gpq",
             output_stops=o / "bus-stops.gpq",
             output_segments=o / "bus-segments.gpq",
+            snap_review=o / "bus-stops-snap-review.csv",
         ),
         _cmd(
             p0 / "transport_metro_network.py",
@@ -385,11 +396,11 @@ def script_chain(config: str | Path, inputs: str | Path, outputs: str | Path, n_
     ]
 
 
-def run_chain(config, inputs, outputs, n_batches: int = 2, python: str = sys.executable) -> None:
+def run_chain(config, inputs, outputs, n_batches: int = 2, python: str = sys.executable, buses: bool = True) -> None:
     """Run ``script_chain`` in order, with ``src`` on PYTHONPATH; raise with the script's output on failure."""
     Path(outputs).mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO / "src"), os.environ.get("PYTHONPATH")]))}
-    for cmd in script_chain(config, inputs, outputs, n_batches):
+    for cmd in script_chain(config, inputs, outputs, n_batches, buses=buses):
         done = subprocess.run([python, *cmd], cwd=REPO, env=env, capture_output=True, text=True)
         if done.returncode != 0:
             raise RuntimeError(f"{Path(cmd[0]).name} failed ({done.returncode}):\n{done.stdout}\n{done.stderr}")

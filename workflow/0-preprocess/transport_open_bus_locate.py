@@ -37,8 +37,12 @@ checks the result against the timetables.
    (ties: better quality, then score); "+route_check" is added to its source. Three
    passes. A stop still blamed is downgraded one level ("+route_conflict", route_flag =
    number of violations).
-4. Snap: a stop located at level 2-4 moves to the nearest OSM bus stop node (named or
-   not) within 120 / 250 / 300 m; location_source gets "+osm_stop_snap".
+4. Snap: a stop located at level 2-4 moves to the nearest known bus stop within
+   120 / 250 / 300 m: an OSM bus stop node (named or not; location_source gets
+   "+osm_stop_snap") or a provided stop point (--provided-stops, BUS_STOP_FINAL;
+   "+provided_stop_snap", or "+provided_official_snap" for the government points).
+   The provided points carry no route or stop names that OSM lacks, so they are
+   only used here.
 5. Error estimate: for stops located at level 1, the distance from the level-1 point
    to what the other methods would have given (feature, place, road, village centroid,
    route interpolation from level-1 neighbours) estimates their typical error.
@@ -447,7 +451,8 @@ def interpolations(stop_id, occurrences, seqs, pos, quality, max_quality=2):
 @click.option("--output", required=True, help="located stops CSV")
 @click.option("--review", required=True, help="CSV of stops not located or still flagged")
 @click.option("--summary", required=True, help="summary JSON")
-def main(pbf, stops_csv, line_stops_csv, output, review, summary):
+@click.option("--provided-stops", default="", help="provided bus stop points (snap targets), optional")
+def main(pbf, stops_csv, line_stops_csv, output, review, summary, provided_stops):
     stops = pd.read_csv(stops_csv, dtype={"site_stop_id": str}, keep_default_na=False)
     stops = stops[stops["served_by_bus"].astype(str) == "True"].copy()
     # "Providence [Flacq]": the bracket disambiguates between villages of the same name.
@@ -561,17 +566,27 @@ def main(pbf, stops_csv, line_stops_csv, output, review, summary):
         pick[sid] = dict(pick[sid], quality=min(pick[sid]["quality"] + 1, 4))
         pick[sid]["source"] += "+route_conflict"
 
-    # Snap to the nearest OSM bus stop node.
+    # Snap to the nearest known bus stop: OSM bus stop nodes and the provided stop points.
     osm_stops = feats[feats["kind"] == "bus_stop"].drop_duplicates("osm")
-    tree = shapely.STRtree(list(osm_stops.geometry))
+    targets = list(osm_stops.geometry)
+    labels = ["osm_stop_snap"] * len(targets)
+    provided = None
+    if provided_stops:
+        provided = geopandas.read_file(provided_stops).to_crs(CRS)
+        provided = provided[provided.geometry.notna() & ~provided.geometry.is_empty]
+        targets += list(provided.geometry)
+        labels += [
+            "provided_official_snap" if s == "govmu_official" else "provided_stop_snap" for s in provided["source"]
+        ]
+    tree = shapely.STRtree(targets)
     for sid, c in pick.items():
         if c is None or c["quality"] < 2 or c["source"].startswith(("osm_bus_stop", "osm_bus_station")):
             continue
         here = Point(c["x"], c["y"])
         j = tree.nearest(here)
-        target = osm_stops.geometry.iloc[j]
+        target = targets[j]
         if here.distance(target) <= SNAP_M[c["quality"]]:
-            pick[sid] = dict(c, x=target.x, y=target.y, source=c["source"] + "+osm_stop_snap")
+            pick[sid] = dict(c, x=target.x, y=target.y, source=c["source"] + "+" + labels[j])
 
     # Error estimate on stops located at level 1 before the route check.
     errors = defaultdict(list)
@@ -641,13 +656,19 @@ def main(pbf, stops_csv, line_stops_csv, output, review, summary):
         "re_resolved_by_route_check": int(located["location_source"].str.contains("route_check").sum()),
         "still_flagged_by_route_check": len(flags),
         "snapped_to_osm_stop": int(located["location_source"].str.contains("osm_stop_snap").sum()),
+        "snapped_to_provided_stop": int(located["location_source"].str.contains("provided_stop_snap").sum()),
+        "snapped_to_provided_official_stop": int(
+            located["location_source"].str.contains("provided_official_snap").sum()
+        ),
+        "provided_stops": 0 if provided is None else len(provided),
         "quality_levels": open_bus.QUALITY,
         "error_vs_level1_m": error_stats,
         "osm_features": len(feats),
         "osm_bus_stops": len(osm_stops),
         "osm_named_roads": len(roads),
         "osm_areas": len(areas),
-        "source": "stop names: www.mauritius-buses.com; locations: (c) OpenStreetMap contributors, ODbL 1.0",
+        "source": "stop names: www.mauritius-buses.com; locations: (c) OpenStreetMap contributors, ODbL 1.0, "
+        "and the provided stop points (BUS_STOP_FINAL)",
     }
     with open(summary, "w") as f:
         json.dump(out, f, indent=2, default=str)

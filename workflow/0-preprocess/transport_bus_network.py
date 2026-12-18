@@ -16,11 +16,19 @@ time is the scheduled time between stops; where missing it falls back to road
 free-flow time / bus.speed_factor + bus.dwell_min.
 
 Road mapping (draft), used to link road failures to bus segments: snap each
-stop to its nearest road node, then for each pair of consecutive stops on a
+stop to its nearest road node in the largest strongly connected part of the
+road graph (one-way streets respected, so a bus can reach and leave every
+stop; on Mauritius 184 of 50,520 nodes are outside it), then for each pair of consecutive stops on a
 route take the fastest road path between them. The
 segment's road_edge_ids are the road edges on that path. TODO: constrain the
 path to stay near the route geometry (map matching) where route shapes exist,
 since the fastest path is not always the route the bus takes.
+
+Stops further than bus.max_snap_m from their road node are kept, but listed
+in --snap-review with a warning: they are usually located only to a village.
+
+Islands with no bus data (e.g. Rodrigues for now): run without the three
+inputs, and empty outputs are written.
 
 Output segments: segment_id, route_id, direction, seq, from_stop, to_stop,
 road_edge_ids (list), length_km, time_min (in-vehicle), time_source
@@ -33,7 +41,7 @@ import geopandas
 import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import dijkstra
+from scipy.sparse.csgraph import connected_components, dijkstra
 from shapely.ops import linemerge
 
 from transport.land import read_config, require_columns
@@ -75,17 +83,22 @@ def trace(predecessors, source, target):
 
 @click.command()
 @click.option("--config", "config_path", required=True)
-@click.option("--stops", required=True)
-@click.option("--routes", required=True)
-@click.option("--route-stops", required=True)
+@click.option("--stops", default="")
+@click.option("--routes", default="")
+@click.option("--route-stops", default="")
 @click.option("--road-edges", required=True)
 @click.option("--road-nodes", required=True)
 @click.option("--output-stops", required=True)
 @click.option("--output-segments", required=True)
-def main(config_path, stops, routes, route_stops, road_edges, road_nodes, output_stops, output_segments):
+@click.option("--snap-review", required=True, help="CSV of stops snapped further than bus.max_snap_m")
+def main(config_path, stops, routes, route_stops, road_edges, road_nodes, output_stops, output_segments, snap_review):
     cfg = read_config(config_path)
     bus = cfg["bus"]
     crs = cfg["crs_metric"]
+
+    if not (stops and routes and route_stops):
+        write_empty(crs, output_stops, output_segments, snap_review)
+        return
 
     stops = geopandas.read_file(stops).to_crs(crs)
     require_columns(stops, ["stop_id", "geometry"], "bus_stops")
@@ -100,10 +113,19 @@ def main(config_path, stops, routes, route_stops, road_edges, road_nodes, output
     graph, index, pair_edge = road_graph(edges, nodes)
     edge_info = edges.set_index("edge_id")
 
-    snapped = geopandas.sjoin_nearest(stops, nodes[["node_id", "geometry"]], distance_col="snap_m")
+    _, labels = connected_components(graph, directed=True, connection="strong")
+    main = labels == np.bincount(labels).argmax()
+    targets = nodes[["node_id", "geometry"]][nodes["node_id"].map(index).map(lambda i: main[i]).to_numpy()]
+    snapped = geopandas.sjoin_nearest(stops, targets, distance_col="snap_m")
     stops = snapped.drop(columns="index_right").drop_duplicates("stop_id").rename(columns={"node_id": "road_node"})
-    # TODO: warn on / drop stops snapped further than e.g. 200 m.
     stops.to_parquet(output_stops)
+    far = stops[stops["snap_m"] > bus["max_snap_m"]].sort_values("snap_m", ascending=False)
+    pd.DataFrame(far.drop(columns="geometry")).to_csv(snap_review, index=False)
+    if len(far):
+        print(
+            f"WARNING: {len(far)} of {len(stops)} bus stops are over {bus['max_snap_m']:.0f} m from a road node "
+            f"(max {far['snap_m'].max():.0f} m); listed in {snap_review}"
+        )
     stop_node = stops.set_index("stop_id")["road_node"].map(index)
 
     routes = pd.DataFrame(routes.drop(columns="geometry", errors="ignore"))
@@ -157,6 +179,23 @@ def main(config_path, stops, routes, route_stops, road_edges, road_nodes, output
             }
         )
     geopandas.GeoDataFrame(records, crs=crs).to_parquet(output_segments)
+
+
+def write_empty(crs, output_stops, output_segments, snap_review):
+    """Empty stops, segments and review outputs, for an island with no bus data."""
+    text = {c: pd.Series(dtype=str) for c in ("stop_id", "road_node")}
+    geopandas.GeoDataFrame({**text, "snap_m": pd.Series(dtype=float)}, geometry=[], crs=crs).to_parquet(output_stops)
+    columns = {
+        **{c: pd.Series(dtype=str) for c in ("segment_id", "route_id", "from_stop", "to_stop", "time_source")},
+        **{c: pd.Series(dtype=int) for c in ("direction", "seq")},
+        "road_edge_ids": pd.Series(dtype=object),
+        **{
+            c: pd.Series(dtype=float)
+            for c in ("length_km", "time_min", "headway_min", "vehicle_capacity", "stage_from", "stage_to")
+        },
+    }
+    geopandas.GeoDataFrame(columns, geometry=[], crs=crs).to_parquet(output_segments)
+    pd.DataFrame(columns=["stop_id", "road_node", "snap_m"]).to_csv(snap_review, index=False)
 
 
 if __name__ == "__main__":

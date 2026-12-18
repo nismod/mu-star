@@ -67,7 +67,12 @@ road network ─> car base network ─> road skim ─> work OD, school OD <─�
                        multimodal network + demand by mode ─> baseline assignment
                                                                         │
                                                        failure sets ─> criticality batches ─> asset criticality
+
+road network + metro segments ─> system diagram
 ```
+
+Roads and metro come from the provided data (snapshot `Transport 20261216`) via
+`transport_provided_roads` and `transport_provided_metro`.
 
 ### Running
 
@@ -225,8 +230,18 @@ residents, CA27 and the jobs.
 For Mauritius, jobs per district are compared with the census workplace
 totals (the CA27 columns), as shares, in `jobs-district-check.csv`
 (`transport_jobs_district_check`). Districts outside
-`jobs.district_check_tolerance` are flagged as a warning. Jobs are not
-adjusted to match.
+`jobs.district_check_tolerance` are flagged as a warning. The check is on
+the economics model's jobs (`jobs_model`).
+
+**Stopgap: jobs scaled to census workplaces by district** (2026-12-17,
+`jobs.scale_to_district_workplaces`). The 2026-12-10 economics run puts 67%
+of Mauritius jobs in 10 cells, and every district fails the check (ratios
+0.03 for Flacq to 2.07 for Black River). Until the economics team has looked
+at it, `transport_zones` scales each district's jobs to its share of CA27
+workplaces, keeping the island total and the model's pattern within each
+district. Factors range from ×0.48 (Black River) to ×35.7 (Flacq). Jobs stay
+concentrated within districts: the top 10 cells still hold 58% of jobs, and
+702 of 2,271 cells have at least one.
 
 **Journeys to work: the radiation model.**
 
@@ -438,42 +453,46 @@ Mauritius is about 2,500 H3 resolution-8 cells.
   failure only swaps the weights of its own arcs (the next fastest parallel
   arc takes over), so a 60 × 60 grid with 232 failed edges takes about
   0.15 s.
-- *Measured on real Mauritius data* (OSM roads, 65,933 edges; 282 bus
-  routes): the road, bus and metro network steps take seconds, and bus
-  detours take about 8 minutes for the 12,184 road edges that buses use.
-  Buses can detour around 12,030 of those edges, must skip stops for 770,
-  and are cut for 442.
+- *Measured on real Mauritius data* (provided roads, 64,623 edges; 282 bus
+  routes; 2026-12-16): the road, bus and metro network steps take seconds,
+  and bus detours take about 9 minutes for the 11,659 road edges that buses
+  use. For 766 of those edges buses must skip stops, and for 461 a route is
+  cut. (With OSM roads: 12,184 edges, 770 and 442.)
 - *Still to measure*: the criticality runtime. Merging degree-2 road nodes
   would cut the number of edges.
 
 ### Status of each rule
 
-| Rule                                | Status                                                                     |
-| ----------------------------------- | -------------------------------------------------------------------------- |
-| `economic_jobs_h3`                  | stub on this branch; written on `feat/econ-connections`                    |
-| `transport_census_zones`            | written (CA1 by name to Appendix II–IV codes); not run                     |
-| `transport_census_district_od`      | written; run on a mock CA27                                                |
-| `transport_scale_worldpop`          | written; not run                                                           |
-| `transport_residents_h3`            | written; not run                                                           |
-| `transport_school_children`         | draft (children table source TBC); not run                                 |
-| `transport_zones`                   | written; not run                                                           |
-| `transport_jobs_district_check`     | written; run on toy data                                                   |
-| `transport_road_network`            | written; run on toy data                                                   |
-| `transport_bus_network`             | draft (fare stages; road mapping without map matching); run on toy data    |
-| `transport_metro_network`           | draft (lines, journey-time checks); run on toy data, including no metro    |
-| `transport_bus_detours`             | written; run on toy data                                                   |
-| `transport_multimodal_network`      | draft; run on toy data                                                     |
-| `transport_car_network`             | written (reports zones without car access); run on toy data                |
-| `transport_road_skim`               | written; run on toy data                                                   |
-| `transport_radiation_od`            | written, calibration; run on toy data                                      |
-| `transport_school_od`               | draft; run on toy data                                                     |
-| `transport_mode_split`              | written (ridership, bands, school); run on toy data                        |
-| `transport_baseline_assignment`     | written (purposes, exact fares); run on toy data                           |
-| `transport_failure_sets`            | written; run on toy data                                                   |
-| `transport_criticality_batch`       | written (detours, fallback, raw changes, purposes); run on toy data        |
-| `transport_criticality_summary`     | written; run on toy data                                                   |
-| `transport_interisland_flows`       | draft; run on toy data                                                     |
-| `transport_interisland_criticality` | draft; run on toy data                                                     |
+| Rule                                | Status                                                                                         |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `economic_jobs_h3`                  | stub on this branch; written on `feat/econ-connections`, run there on the 2026-12-10 model run |
+| `transport_census_zones`            | written; run on the open census tables                                                         |
+| `transport_census_district_od`      | written; run on CA27                                                                           |
+| `transport_scale_worldpop`          | written; run                                                                                   |
+| `transport_residents_h3`            | written; run                                                                                   |
+| `transport_school_children`         | draft (children table source TBC); not run                                                     |
+| `transport_zones`                   | written; run (Mauritius)                                                                       |
+| `transport_jobs_district_check`     | written; run (all nine districts flagged; jobs scaled to CA27 by district as a stopgap)        |
+| `transport_provided_roads`          | written; run on the provided roads (snapshot `Transport 20261216`)                             |
+| `transport_provided_metro`          | written; run on the provided metro data                                                        |
+| `transport_road_network`            | written; run on the provided roads, both islands                                               |
+| `transport_open_bus_*`              | written; run (site fetched 2026-12-16; 282 routes, 726 stops located)                          |
+| `transport_bus_network`             | draft (no map matching); run on Mauritius (6,870 segments); empty on Rodrigues                 |
+| `transport_metro_network`           | written; run on the provided metro data (journey-time checks within 2 min)                     |
+| `transport_system_diagram`          | written; run, both islands                                                                     |
+| `transport_bus_detours`             | written; run on Mauritius (11,659 road edges, 9 min)                                           |
+| `transport_multimodal_network`      | draft; run on toy data                                                                         |
+| `transport_car_network`             | written (reports zones without car access); run on toy data                                    |
+| `transport_road_skim`               | written; run on toy data                                                                       |
+| `transport_radiation_od`            | written, calibration; run on toy data                                                          |
+| `transport_school_od`               | draft; run on toy data                                                                         |
+| `transport_mode_split`              | written (ridership, bands, school); run on toy data                                            |
+| `transport_baseline_assignment`     | written (purposes, exact fares); run on toy data                                               |
+| `transport_failure_sets`            | written; run on toy data                                                                       |
+| `transport_criticality_batch`       | written (detours, fallback, raw changes, purposes); run on toy data                            |
+| `transport_criticality_summary`     | written; run on toy data                                                                       |
+| `transport_interisland_flows`       | draft; run on toy data                                                                         |
+| `transport_interisland_criticality` | draft; run on toy data                                                                         |
 
 "Run on toy data" means the script ran on a synthetic 5×5 grid with one bus
 route, a three-station metro line, a mock CA27, three schools and an
@@ -515,7 +534,9 @@ transport script on the same toy network (generated by
 
 1. **Jobs.** Sections A and B have no jobs, because the economics model does
    not predict them. Is that acceptable, or should agriculture be placed
-   (e.g. on cropland)?
+   (e.g. on cropland)? Separately, the model's output (and so its jobs) is
+   concentrated in a few cells, and its district shares are far from CA27:
+   for the economics team. Jobs are scaled to CA27 by district meanwhile.
 2. **Census areas.** Where do the area boundaries (Wards / VCAs, Rodrigues
    regions) come from? Does CA1 include Rodrigues, or is there a separate
    table? Which table gives total population and children by age band per
@@ -527,13 +548,19 @@ transport script on the same toy network (generated by
 4. **Other-purpose capacity.** `period.other_purpose_load_share` is a 12%
    placeholder for trips that are neither work nor school. Is there any
    evidence for a better value?
-5. **Bus fare stages.** Can `fare_stage` per stop be extracted from the
-   timetable and fare data? If not, per-km fares are used. Do the special
+5. **Bus fare stages.** The site's official stage tables give `fare_stage`
+   for about 87% of stop rows; the rest use per-km fares. Do the special
    schedules (routes 38, 38A, 79, 215, air-conditioned express) matter?
 6. **Inter-island data.** We need service schedules and capacities (Air
    Mauritius, MSC), and freight by commodity and mode (port and airport
    statistics).
-7. **Same-cell trips** (wait and see). The calibration now tries the
+7. **Rodrigues buses.** Can we get Rodrigues bus stops and timetables? The
+   provided data have 14 route lines only, so Rodrigues has no bus network
+   and its bus share is moved to car for now.
+8. **Bus peak headways.** Site headways are average frequencies, and the
+   provided buses per hour have no stated time of day. Is there an NLTA
+   source for peak headways?
+9. **Same-cell trips** (wait and see). The calibration now tries the
    extended radiation model's α as well as allowing or not allowing trips
    within a cell. If the best fit still over-predicts them, the remaining
    option is to down-weight a cell's own destination mass.

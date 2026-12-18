@@ -198,10 +198,19 @@ rule transport_residents_h3:
 # --- Zones (per island) --------------------------------------------------------------
 
 
+def tl_district_od(wc):
+    """CA27 district OD for islands that use it (Mauritius), else no input."""
+    if TL_ISLANDS[wc.island].get("district_od"):
+        return [rules.transport_census_district_od.output.od.format(data=wc.data)]
+    return []
+
+
 rule transport_zones:
     """
     One table of analysis zones for an island: H3 cells with residents,
-    employed residents, jobs (scaled to the island's employed residents), a
+    employed residents, jobs (scaled to the island's employed residents, then
+    on Mauritius to the census workplaces of each district; see
+    jobs.scale_to_district_workplaces), a
     population-weighted centroid, and the census zone and district of the cell
     centre. Cells with no residents and no jobs are dropped.
 
@@ -212,14 +221,18 @@ rule transport_zones:
         residents=rules.transport_residents_h3.output.residents,
         jobs=rules.economic_jobs_h3.output.jobs,
         census_zones=rules.transport_census_zones.output.zones,
+        district_od=tl_district_od,
+        code="src/transport/census.py",
         script=f"{TL_SCRIPTS}/transport_zones.py",
     output:
         zones=f"{TL_ISLAND}/zones/{{zoning}}/zones.geoparquet",
+    params:
+        district_od=tl_flag("district-od"),
     shell:
         """
         python {input.script} --config {TL_CONFIG} --island {wildcards.island} \
             --residents {input.residents} --jobs {input.jobs} \
-            --census-zones {input.census_zones} \
+            --census-zones {input.census_zones} {params.district_od} \
             --output {output.zones}
         """
 
@@ -256,7 +269,8 @@ rule transport_bus_network:
     scheduled between-stop times and route frequencies. Each segment records
     the road edges it runs over, so that a road failure also removes the bus
     segments that use it. Segment capacity is route frequency x vehicle
-    capacity over the modelled period.
+    capacity over the modelled period. Islands with no bus data get empty
+    outputs.
 
     Test with:
     snakemake -c1 data/processed/transport/mauritius/networks/bus/segments.geoparquet
@@ -271,12 +285,18 @@ rule transport_bus_network:
     output:
         stops=f"{TL_ISLAND}/networks/bus/stops.geoparquet",
         segments=f"{TL_ISLAND}/networks/bus/segments.geoparquet",
+        snap_review=f"{TL_ISLAND}/networks/bus/stops-snap-review.csv",
+    params:
+        stops=tl_flag("stops"),
+        routes=tl_flag("routes"),
+        route_stops=tl_flag("route-stops"),
     shell:
         """
         python {input.script} --config {TL_CONFIG} \
-            --stops {input.stops} --routes {input.routes} --route-stops {input.route_stops} \
+            {params.stops} {params.routes} {params.route_stops} \
             --road-edges {input.road_edges} --road-nodes {input.road_nodes} \
-            --output-stops {output.stops} --output-segments {output.segments}
+            --output-stops {output.stops} --output-segments {output.segments} \
+            --snap-review {output.snap_review}
         """
 
 
@@ -443,19 +463,12 @@ rule transport_road_skim:
         """
 
 
-def tl_district_od(wc):
-    """CA27 district OD for islands that use it (Mauritius), else no input."""
-    if TL_ISLANDS[wc.island].get("district_od"):
-        return [rules.transport_census_district_od.output.od.format(data=wc.data)]
-    return []
-
-
 rule transport_jobs_district_check:
     """
-    Compare jobs per district (from the economics workflow, scaled in
-    transport_zones) with the census workplace totals (Table CA27 columns),
-    as shares. Districts outside jobs.district_check_tolerance are flagged
-    and printed as a warning. A check only: jobs are not adjusted. Islands
+    Compare jobs per district from the economics workflow (jobs_model:
+    before any scaling to district workplaces) with the census workplace
+    totals (Table CA27 columns), as shares. Districts outside
+    jobs.district_check_tolerance are flagged and printed as a warning. Islands
     with district_od: true only (Mauritius).
 
     Test with:
