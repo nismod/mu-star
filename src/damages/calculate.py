@@ -111,6 +111,8 @@ def sample_damages(
         .assign_coords({RETURN_PERIOD: (EVENT, return_periods.astype(float))})
     )
     exposure = xr.Dataset({"intensity": events, "quantity": (SPLIT, np.asarray(quantity, dtype=float))})
+    # TODO: snail keys each asset's draws by asset_id alone, so the same asset_id in two layers gets the same
+    # draws. Salt the keys by layer once snail allows it, or make asset_id unique across layers.
     samples = sample_direct_damages(exposure, model, n_samples=n_samples, seed=seed)
 
     cost = samples.damage_cost
