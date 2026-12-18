@@ -163,6 +163,7 @@ rule damage:
         damage = directory("{data}/results/damage/{layer}/rp/{peril}/{subperil}/{source}/damage.zarr"),
     params:
         hazard = lambda wildcards: hazard_metadata(wildcards).hazard,
+        layer = lambda wildcards: layer_metadata(wildcards).layer,
         n_samples = config["damage"]["n_samples"],
         quantiles = " ".join(f"--quantile {q}" for q in config["damage"]["quantiles"]),
         seed = config["damage"]["seed"],
@@ -176,6 +177,7 @@ rule damage:
             --splits {input.split:q} \
             --intensity {input.intensity:q} \
             --hazard-data {input.hazard:q} \
+            --layer {params.layer:q} \
             --damage-config {input.damage_config:q} \
             --hazard {params.hazard:q} \
             --n-samples {params.n_samples} \

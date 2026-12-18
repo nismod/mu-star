@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 from snail.damages import DamageCurve
+from snail.measurement import GEOMETRY_KINDS
 
 from damages.config import ConfigError, CostParameters, DamageConfig
-from damages.quantity import GEOMETRY_KINDS
 
 CALCULATED = "calculated"
 NOT_VULNERABLE = "not_vulnerable"

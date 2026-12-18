@@ -13,40 +13,19 @@ Costs in the damage configuration workbook have a ``cost_unit`` such as:
 The currency is the part before ``_per_``. Units are case-insensitive, but
 attribute names are matched exactly against asset data columns.
 
-Lengths and areas are measured in metres and square metres: planar if the
-data are in a projected CRS with metre units, otherwise geodesic, on the
-WGS84 ellipsoid (see :func:`measure_geometries`).
+Splits are measured with :mod:`snail.measurement`: lengths and areas in
+metres and square metres, planar if the data are in a projected CRS with
+metre units, otherwise geodesic, on the WGS84 ellipsoid.
 """
 
 from dataclasses import dataclass
 
-import geopandas as gpd
 import numpy as np
 import pandas as pd
-import shapely
-from pyproj import Geod
-
-WGS84_GEOD = Geod(ellps="WGS84")
-GEOGRAPHIC_CRS = "EPSG:4326"
+from snail.measurement import AREA_M2, GEOM_KIND, LENGTH_M, SHARE
 
 LENGTH_UNITS = {"m": 1.0, "km": 1e-3}
 AREA_UNITS = {"m2": 1.0, "km2": 1e-6}
-
-SPLIT_ID = "split_id"
-LENGTH_M = "length_m"
-AREA_M2 = "area_m2"
-SHARE = "share"
-GEOM_KIND = "geom_kind"
-
-GEOMETRY_KINDS = {
-    "Point": "point",
-    "MultiPoint": "point",
-    "LineString": "line",
-    "MultiLineString": "line",
-    "LinearRing": "line",
-    "Polygon": "polygon",
-    "MultiPolygon": "polygon",
-}
 
 
 @dataclass(frozen=True)
@@ -79,105 +58,6 @@ def parse_cost_unit(unit: str) -> CostUnit:
     return CostUnit(currency=currency.lower(), per=per if sep else None)
 
 
-def geometry_kinds(geometry: gpd.GeoSeries) -> pd.Series:
-    """Kind of each geometry: "point", "line", "polygon" or "other"."""
-    return geometry.geom_type.map(GEOMETRY_KINDS).fillna("other")
-
-
-def is_metre_projected(crs) -> bool:
-    """Whether a CRS is projected, with all axes in metres, so planar measures are in metres."""
-    return crs.is_projected and all(axis.unit_name in ("metre", "meter") for axis in crs.axis_info)
-
-
-def measure_geometries(geometry: gpd.GeoSeries) -> tuple[np.ndarray, np.ndarray]:
-    """Length (lines) and area (polygons) of each geometry, in metres and square metres.
-
-    Measured planar if the CRS is projected with metre units (see
-    :func:`is_metre_projected`), otherwise geodesic (see :func:`geodesic_measures`).
-    Other geometry kinds, and empty geometries, have length and area 0.
-    """
-    if geometry.crs is None:
-        raise ValueError("Geometries need a CRS to measure lengths and areas")
-    if not is_metre_projected(geometry.crs):
-        return geodesic_measures(geometry)
-    kind = _measured_kinds(geometry)
-    length = np.where(kind == "line", geometry.length.to_numpy(), 0.0)
-    area = np.where(kind == "polygon", geometry.area.to_numpy(), 0.0)
-    return length, area
-
-
-def _measured_kinds(geometry: gpd.GeoSeries) -> np.ndarray:
-    return np.where(geometry.is_empty.to_numpy(), "other", geometry_kinds(geometry).to_numpy())
-
-
-def geodesic_measures(geometry: gpd.GeoSeries) -> tuple[np.ndarray, np.ndarray]:
-    """Geodesic length (lines) and area (polygons) of each geometry, in metres and square metres.
-
-    Other geometry kinds have length and area 0. Geometries must have a CRS.
-    """
-    if geometry.crs is None:
-        raise ValueError("Geometries need a CRS to measure geodesic lengths and areas")
-    kind = _measured_kinds(geometry)
-    # pyproj gives signed areas, and only subtracts holes from polygons that are
-    # oriented consistently: exteriors counter-clockwise, interiors clockwise
-    lonlat = shapely.orient_polygons(geometry.to_crs(GEOGRAPHIC_CRS).to_numpy(), exterior_cw=False)
-    length = np.zeros(len(lonlat))
-    area = np.zeros(len(lonlat))
-    for k in np.flatnonzero(kind == "line"):
-        length[k] = WGS84_GEOD.geometry_length(lonlat[k])
-    for k in np.flatnonzero(kind == "polygon"):
-        area[k] = abs(WGS84_GEOD.geometry_area_perimeter(lonlat[k])[0])
-    return length, area
-
-
-def measure_splits(
-    splits: gpd.GeoDataFrame,
-    asset_id: str = "asset_id",
-    totals: pd.Series | None = None,
-) -> gpd.GeoDataFrame:
-    """Add split number, geometry kind, length, area and share-of-asset columns to splits.
-
-    Lengths and areas are in metres and square metres (see
-    :func:`measure_geometries`). ``share`` is each split's fraction of its
-    parent asset's total length (lines) or area (polygons), or one over the
-    number of splits (points, or degenerate geometries with zero measure).
-    ``geom_kind`` is "point", "line", "polygon" or "other".
-
-    ``totals`` gives the length or area of each unsplit asset, indexed by
-    asset identifier (see :func:`asset_totals`). Pass it so that shares are
-    of the whole asset even if part of it has no split, as for a polygon
-    partly outside the grid; shares of such an asset sum to less than one.
-    Without it, shares are of the total over each asset's splits.
-    """
-    splits = splits.copy()
-    splits[SPLIT_ID] = splits.groupby(asset_id, sort=False).cumcount().astype("int64")
-    if splits.empty:
-        splits[GEOM_KIND] = pd.Series(dtype="object")
-        splits[LENGTH_M] = pd.Series(dtype="float64")
-        splits[AREA_M2] = pd.Series(dtype="float64")
-        splits[SHARE] = pd.Series(dtype="float64")
-        return splits
-
-    kind = geometry_kinds(splits.geometry).to_numpy()
-    is_line = kind == "line"
-    is_area = kind == "polygon"
-    splits[GEOM_KIND] = kind
-    splits[LENGTH_M], splits[AREA_M2] = measure_geometries(splits.geometry)
-
-    measure = pd.Series(
-        np.where(is_line, splits[LENGTH_M], np.where(is_area, splits[AREA_M2], 0.0)), index=splits.index
-    )
-    grouped = measure.groupby(splits[asset_id], sort=False)
-    total = grouped.transform("sum")
-    count = grouped.transform("size")
-    if totals is not None:
-        whole = pd.Series(splits[asset_id].map(totals).to_numpy(dtype=float), index=splits.index)
-        # fall back to the split total where the unsplit total is unknown or zero
-        total = whole.where(whole > 0, total)
-    splits[SHARE] = np.where(total > 0, measure / total.where(total > 0, 1.0), 1.0 / count)
-    return splits
-
-
 def _check_kind(splits: pd.DataFrame, measure: str, required: str, unit: CostUnit) -> None:
     """Raise if splits are not of the geometry kind a per-length or per-area cost needs.
 
@@ -196,7 +76,7 @@ def _check_kind(splits: pd.DataFrame, measure: str, required: str, unit: CostUni
 def split_quantity(splits: pd.DataFrame, unit: CostUnit) -> np.ndarray:
     """Quantity of each split, in the units of the per-unit cost.
 
-    ``splits`` must have the columns added by :func:`measure_splits`. Splits
+    ``splits`` must have the columns added by :func:`snail.measurement.measure_splits`. Splits
     with zero length or area (slivers) have quantity 0.
     """
     kind = unit.kind
@@ -216,48 +96,12 @@ def split_quantity(splits: pd.DataFrame, unit: CostUnit) -> np.ndarray:
     return values * splits[SHARE].to_numpy(dtype=float)
 
 
-def asset_totals(features: gpd.GeoDataFrame, asset_id: str = "asset_id") -> pd.Series:
-    """Length (lines) or area (polygons) of each unsplit asset, in metres or square metres.
-
-    Measured as for :func:`measure_splits` (see :func:`measure_geometries`).
-
-    Points and other geometries have total 0.
-    """
-    length, area = measure_geometries(features.geometry)
-    return pd.Series(length + area, index=features[asset_id].to_numpy(), name="total")
-
-
-def conservation_mismatches(
-    expected: pd.Series, splits: pd.DataFrame, asset_id: str = "asset_id", rtol: float = 1e-3
-) -> pd.DataFrame:
-    """Assets whose split lengths/areas do not add up to the unsplit asset's.
-
-    Parameters
-    ----------
-    expected : pandas.Series
-        Unsplit length or area of each asset, indexed by asset id (see
-        :func:`asset_totals`).
-    splits : pandas.DataFrame
-        Measured splits (see :func:`measure_splits`). Each asset's split
-        total is its ``length_m`` for lines and ``area_m2`` for polygons.
-    rtol : float
-        Relative tolerance, default 0.1%.
-
-    Returns
-    -------
-    pandas.DataFrame
-        Columns ``expected``, ``actual`` and ``rel_diff`` (absolute difference
-        relative to expected), indexed by asset id, for assets with
-        ``rel_diff > rtol`` and positive expected total, worst first. Assets
-        with no splits at all have actual total 0.
-    """
-    return total_mismatches(expected, asset_measures(splits, asset_id), asset_id, rtol)
-
-
 def asset_measures(splits: pd.DataFrame, asset_id: str = "asset_id") -> pd.Series:
     """Total length (lines) or area (polygons) of each asset's splits, indexed by asset id.
 
-    ``splits`` are measured as by :func:`measure_splits`.
+    ``splits`` are measured as by :func:`snail.measurement.measure_splits`. Unlike
+    :func:`snail.measurement.conservation_mismatches`, this works on a batch of
+    splits at a time: add up the results of each batch.
     """
     if GEOM_KIND in splits.columns:
         kind = splits[GEOM_KIND]
@@ -272,8 +116,9 @@ def total_mismatches(
 ) -> pd.DataFrame:
     """Assets whose total split measure ``actual`` differs from ``expected``.
 
-    As :func:`conservation_mismatches`, from per-asset totals: for example
-    totals of batches of splits, added up.
+    As :func:`snail.measurement.conservation_mismatches`, from per-asset
+    totals: for example totals of batches of splits, added up (see
+    :func:`asset_measures`).
     """
     actual = actual.groupby(level=0).sum().reindex(expected.index, fill_value=0.0).astype(float)
     expected = expected.astype(float)

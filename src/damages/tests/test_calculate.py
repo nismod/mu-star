@@ -77,3 +77,20 @@ def test_assets_and_splits_share_samples():
     split = out["split"].damage_cost.drop_vars("asset_id", errors="ignore")
     asset = out["asset"].damage_cost.rename({"asset_id": "split"}).drop_vars("split")
     np.testing.assert_allclose(split.values, asset.values)
+
+
+def test_key_namespace_separates_layers():
+    model = _model(cost_asset_cv=0.3)
+
+    def asset_cost(namespace):
+        out, metadata = sample_damages(
+            _intensity(), np.array([10.0, 5.0, 1.0]), model, quantiles=QUANTILES, n_samples=50, seed=1,
+            key_namespace=namespace,
+        )  # fmt: skip
+        return out["asset"].damage_cost.values, metadata
+
+    road, metadata = asset_cost("road")
+    assert metadata["key_namespace"] == "road"
+    np.testing.assert_array_equal(asset_cost("road")[0], road)
+    # the same asset_id in another layer gets its own draws
+    assert not np.allclose(asset_cost("rail")[0], road)

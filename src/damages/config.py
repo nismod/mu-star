@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from snail.damages import PiecewiseLinearDamageCurve
+from snail.damages import PiecewiseLinearDamageCurve, curves_from_table
 
 from damages.quantity import CostUnit, parse_cost_unit
 
@@ -133,28 +133,31 @@ class DamageConfig:
         weight = pd.to_numeric(rows["curve_weight"], errors="coerce")
         return weight.groupby(rows["curve_id"], sort=False).sum().astype(float).to_dict()
 
-    def curve(self, curve_id: str) -> PiecewiseLinearDamageCurve:
-        """Piecewise linear damage curve built from the curve data sheet."""
-        data = self.curve_data.loc[self.curve_data.curve_id == curve_id].dropna(
+    def damage_curves(self, curve_ids) -> dict[str, PiecewiseLinearDamageCurve]:
+        """Piecewise linear damage curves built from the curve data sheet, by identifier."""
+        data = self.curve_data.loc[self.curve_data.curve_id.isin(list(curve_ids))].dropna(
             subset=["hazard_intensity", "damage_fraction"]
         )
-        if data.empty:
-            raise ConfigError(f"No complete data points for damage curve {curve_id!r}")
-        data = data.sort_values("hazard_intensity")
-        return PiecewiseLinearDamageCurve(
-            pd.DataFrame(
-                {
-                    "intensity": data.hazard_intensity.astype(float).to_numpy(),
-                    "damage": data.damage_fraction.astype(float).to_numpy(),
-                }
+        try:
+            curves = curves_from_table(
+                data, id_column="curve_id", intensity_column="hazard_intensity", damage_column="damage_fraction"
             )
-        )
+        except ValueError as err:
+            raise ConfigError(str(err)) from err
+        missing = [curve_id for curve_id in curve_ids if curve_id not in curves]
+        if missing:
+            raise ConfigError(f"No complete data points for damage curve {missing[0]!r}")
+        return {curve_id: curves[curve_id] for curve_id in curve_ids}
+
+    def curve(self, curve_id: str) -> PiecewiseLinearDamageCurve:
+        """Piecewise linear damage curve built from the curve data sheet."""
+        return self.damage_curves([curve_id])[curve_id]
 
     def curves_for(
         self, asset_type: str, metric: str
     ) -> tuple[dict[str, PiecewiseLinearDamageCurve], dict[str, float]]:
         weights = self.curve_weights(asset_type, metric)
-        return {curve_id: self.curve(curve_id) for curve_id in weights}, weights
+        return self.damage_curves(list(weights)), weights
 
     def cost(self, asset_type: str) -> CostParameters:
         rows = self.costs.loc[self.costs.asset_type == asset_type]

@@ -45,18 +45,10 @@ import xarray as xr
 import zarr
 from snail import GridDefinition, overlay
 from snail.io import write_split_dataset
+from snail.measurement import AREA_M2, GEOM_KIND, LENGTH_M, SHARE, asset_totals, measure_splits
 
 from damages.geozarr import check_coords_match_grid
-from damages.quantity import (
-    AREA_M2,
-    GEOM_KIND,
-    LENGTH_M,
-    SHARE,
-    asset_measures,
-    asset_totals,
-    measure_splits,
-    total_mismatches,
-)
+from damages.quantity import asset_measures, total_mismatches
 
 ASSET_ID = "asset_id"
 REQUIRED_COLUMNS = (ASSET_ID, "asset_type")

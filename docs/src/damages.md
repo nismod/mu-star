@@ -58,9 +58,9 @@ used for every snail call, across all asset types, layers and hazards, so
 results are reproducible. Because of this, the systemic cost multiplier and
 curve choice draws are the same across asset types, layers and hazards:
 systemic cost uncertainty is economy-wide and perfectly correlated between
-asset types. Per-asset draws are independent between assets, but keyed by
-`asset_id` alone, so assets with the same `asset_id` in different layers get
-the same draws.
+asset types. Per-asset draws are independent between assets, and keyed by the
+layer name and `asset_id`, so assets with the same `asset_id` in different
+layers get different draws.
 
 With two or more weighted curves for an asset type and no other uncertainty,
 quantiles of damage fraction are just values from one curve or the other. When

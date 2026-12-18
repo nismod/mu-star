@@ -20,6 +20,7 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 import xarray as xr
+from snail.damages import quantile_column_names
 
 from damages.calculate import QUANTILE, RETURN_PERIOD
 
@@ -93,7 +94,7 @@ def summary_table(totals: xr.Dataset, **labels) -> pd.DataFrame:
     for metric in ("damage_cost", "ead"):
         da = totals[metric]
         frame = da.to_series().unstack(QUANTILE)
-        frame.columns = [f"q_{(q * 100)}".removesuffix(".0") for q in frame.columns]
+        frame.columns = quantile_column_names(list(frame.columns))
         frame = frame.reset_index()
         if RETURN_PERIOD not in frame:
             frame[RETURN_PERIOD] = np.nan

@@ -92,6 +92,7 @@ class Dataset:
             "--splits", out / "split.gpq",
             "--intensity", out / "intensity.zarr",
             "--hazard-data", self.inputs["hazard_store"],
+            "--layer", layer,
             "--damage-config", self.inputs["workbook"],
             "--hazard", syn.HAZARD_KEY,
             "--n-samples", N_SAMPLES,
@@ -114,7 +115,7 @@ def _pipeline(data: Path, workbook: Path, layer: str) -> str:
             *["--split-output", split, "--intensity-output", intensity],
         ],
         "damage_calculate.py": [
-            *["--splits", split, "--intensity", intensity, "--hazard-data", hazard],
+            *["--splits", split, "--intensity", intensity, "--hazard-data", hazard, "--layer", layer],
             *["--damage-config", workbook, "--hazard", syn.HAZARD_KEY],
             *["--n-samples", N_SAMPLES, "--seed", 1, "--output", damage],
         ],

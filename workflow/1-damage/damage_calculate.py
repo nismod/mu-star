@@ -18,6 +18,7 @@ Example:
         --splits split.gpq \\
         --intensity intensity.zarr \\
         --hazard-data example/processed/hazard/rp/peril-flood/subperil-coastal.zarr \\
+        --layer road \\
         --damage-config example/config/asset-type-cost-curves.xlsx \\
         --hazard coastal_aqueduct \\
         --n-samples 1000 --quantile 0.05 --quantile 0.5 --quantile 0.95 --seed 1 \\
@@ -59,6 +60,9 @@ def missing_scenarios(hazard_path: str, variable: str) -> xr.DataArray:
 @click.option("--splits", "splits_path", required=True, type=click.Path(exists=True, dir_okay=False))
 @click.option("--intensity", "intensity_path", required=True, type=click.Path(exists=True))
 @click.option("--hazard-data", "hazard_path", required=True, type=click.Path(exists=True), help="Hazard Zarr store")
+@click.option(
+    "--layer", "layer_name", required=True, help="Layer name, to key each asset's random draws within the layer"
+)
 @click.option("--damage-config", "config_path", required=True, type=click.Path(exists=True, dir_okay=False))
 @click.option("--hazard", required=True, help="Hazard key, as listed on the 'hazard' sheet of the damage config")
 @click.option("--n-samples", default=10000, show_default=True, type=int)
@@ -73,6 +77,7 @@ def main(
     splits_path,
     intensity_path,
     hazard_path,
+    layer_name,
     config_path,
     hazard,
     n_samples,
@@ -153,6 +158,7 @@ def main(
             n_samples=n_samples,
             seed=seed,
             missing=missing,
+            key_namespace=layer_name,
             threads=threads,
         )
         parts[SPLIT].append(result[SPLIT].assign_coords({SPLIT: split_pos}))
@@ -208,6 +214,7 @@ def main(
             "scenario_dims": scenario_dims,
             "n_samples": n_samples,
             "seed": seed,
+            "layer": layer_name,
             "damage_config": str(config_path),
             "snail_metadata": json.dumps(run_metadata, default=str),
         }

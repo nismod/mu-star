@@ -4,16 +4,15 @@ import pandas as pd
 import pytest
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
-
-from damages.quantity import (
+from snail.measurement import (
     asset_totals,
     conservation_mismatches,
     geodesic_measures,
     measure_geometries,
     measure_splits,
-    parse_cost_unit,
-    split_quantity,
 )
+
+from damages.quantity import asset_measures, parse_cost_unit, split_quantity, total_mismatches
 
 
 @pytest.mark.parametrize(
@@ -143,6 +142,11 @@ def test_conservation_mismatches():
     assert result.rel_diff.tolist() == pytest.approx([1.0, 0.1])
     assert result.actual.tolist() == pytest.approx([0, 900])
     assert conservation_mismatches(expected, measure_splits(splits), rtol=1.0).empty
+    # the same from batches of whole assets, totalled as the exposure step does
+    measured = measure_splits(splits)
+    batches = [measured.iloc[:3], measured.iloc[3:]]
+    actual = pd.concat([asset_measures(batch) for batch in batches])
+    pd.testing.assert_frame_equal(total_mismatches(expected, actual), result)
 
 
 def test_measure_splits_share_of_unsplit_asset():
