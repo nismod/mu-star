@@ -32,8 +32,8 @@ dependencies = [
     "ibis-framework[duckdb,geospatial]==12.0.0",
     "matplotlib",
     "networkx",
-    # Monte Carlo direct damages are not yet released, install from the tag
-    "nismod-snail @ git+https://github.com/nismod/snail@v0.6.0",
+    # TODO: pin a snail release before merging; pixi installs ../snail (editable) meanwhile
+    "nismod-snail",
     "numpy",
     "openpyxl",
     "pandas>=2,<3",
@@ -67,7 +67,7 @@ dev = [
 
 [tool.pixi.workspace]
 channels = ["conda-forge", "bioconda"]
-platforms = ["linux-64", "osx-64", "osx-arm64", "win-64"]
+platforms = ["linux-64", "osx-arm64", "win-64"]
 
 [tool.pixi.dependencies]
 # Prefer conda-forge builds of the compiled geospatial stack. Python packages
@@ -83,7 +83,8 @@ networkx = "*"
 numpy = "*"
 openpyxl = "*"
 pandas = ">=2,<3"
-pyarrow = "*"
+# scalenav pins pyarrow==21.0.0; the conda solve would otherwise take the latest
+pyarrow = "21.*"
 pyproj = "*"
 pypsa = ">=0.30,<0.31"
 pyyaml = "*"
@@ -100,6 +101,8 @@ cxx-compiler = "*"
 
 [tool.pixi.pypi-dependencies]
 mu-star = { path = ".", editable = true }
+# Monte Carlo damage interface in development: a snail checkout next to this one
+nismod-snail = { path = "../snail", editable = true }
 
 [tool.pixi.feature.dev.dependencies]
 jupyter = "*"
