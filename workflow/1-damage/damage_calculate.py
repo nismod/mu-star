@@ -38,7 +38,7 @@ from snail.io import read_split_dataset
 
 from damages.calculate import ASSET_ID, RETURN_PERIOD, SPLIT, damage_model, sample_damages
 from damages.config import read_damage_config
-from damages.output import ASSET, ASSET_TYPE, combine, filled, finish
+from damages.output import ASSET, ASSET_TYPE, finish
 from damages.plan import CALCULATED, NOT_CONFIGURED, NOT_VULNERABLE, AssetTypePlan, plan_asset_type
 from damages.quantity import split_quantity
 
@@ -103,7 +103,6 @@ def main(
     intensity = intensity.drop_vars([c for c in intensity.coords if SPLIT in intensity[c].dims and c != ASSET_ID])
     scenario_dims = [d for d in intensity.dims if d not in (SPLIT, RETURN_PERIOD)]
     missing = missing_scenarios(hazard_path, intensity.attrs["hazard_variable"])
-    like = intensity.isel({SPLIT: 0}, drop=True) if len(splits) else intensity.sum(SPLIT)
 
     asset_type_of_split = splits.asset_type.astype(str).to_numpy()
     asset_id_of_split = splits[ASSET_ID].astype(str).to_numpy()
@@ -112,67 +111,56 @@ def main(
     asset_types = sorted(set(asset_type_of_split))
     intensity = intensity.assign_coords({ASSET_ID: (SPLIT, asset_id_of_split)})
 
-    parts = {SPLIT: [], ASSET: [], ASSET_TYPE: []}
-    status, currency, n_assets, run_metadata = {}, {}, {}, {}
+    models, quantity = {}, np.zeros(len(splits))
+    status, currency, n_assets = {}, {}, {}
     for asset_type in asset_types:
         split_pos = np.flatnonzero(asset_type_of_split == asset_type)
-        assets_of_type = np.unique(asset_id_of_split[split_pos])
-        n_assets[asset_type] = len(assets_of_type)
+        n_assets[asset_type] = len(np.unique(asset_id_of_split[split_pos]))
 
         plan = plan_asset_type(config, asset_type, metric)
         if plan.status == CALCULATED:
             try:
-                quantity = split_quantity(splits.iloc[split_pos], plan.cost.unit)
+                quantity[split_pos] = split_quantity(splits.iloc[split_pos], plan.cost.unit)
             except (KeyError, ValueError) as err:
                 plan = AssetTypePlan(asset_type, metric, NOT_CONFIGURED, str(err))
         status[asset_type] = plan.status
         currency[asset_type] = plan.cost.unit.currency if plan.status == CALCULATED else ""
 
         if plan.status == NOT_CONFIGURED:
+            # left out of the models, so its damage is NaN
             if strict:
                 raise click.ClickException(f"{asset_type}: {plan.reason}")
             logging.warning("Skipping %s, damage will be NaN: %s", asset_type, plan.reason)
-            continue
-
-        if plan.status == NOT_VULNERABLE:
+        elif plan.status == NOT_VULNERABLE:
             logging.info("%s is not vulnerable to %s, damage is zero", asset_type, metric)
-            for group, dim, labels in [(SPLIT, SPLIT, split_pos), (ASSET, ASSET_ID, assets_of_type)]:
-                parts[group].append(filled(group, dim, labels, like, quantiles, 0.0).where(~missing))
-            parts[ASSET_TYPE].append(filled(ASSET_TYPE, ASSET_TYPE, [asset_type], like, quantiles, 0.0).where(~missing))
-            continue
+            models[asset_type] = None
+        else:
+            logging.info(
+                "%s: %d splits of %d assets, curves %s, cost %g %s",
+                asset_type,
+                len(split_pos),
+                n_assets[asset_type],
+                plan.weights,
+                plan.cost.mean,
+                plan.cost.unit,
+            )
+            models[asset_type] = damage_model(plan, hazard_cv, eta_sd)
 
-        logging.info(
-            "%s: %d splits of %d assets, curves %s, cost %g %s",
-            asset_type,
-            len(split_pos),
-            len(assets_of_type),
-            plan.weights,
-            plan.cost.mean,
-            plan.cost.unit,
-        )
-        result, run_metadata[asset_type] = sample_damages(
-            intensity.isel({SPLIT: split_pos}),
-            quantity,
-            damage_model(plan, hazard_cv, eta_sd),
-            quantiles=quantiles,
-            n_samples=n_samples,
-            seed=seed,
-            missing=missing,
-            key_namespace=layer_name,
-            threads=threads,
-        )
-        parts[SPLIT].append(result[SPLIT].assign_coords({SPLIT: split_pos}))
-        parts[ASSET].append(result[ASSET])
-        parts[ASSET_TYPE].append(result["total"].expand_dims({ASSET_TYPE: [asset_type]}))
-
-    split = combine(parts[SPLIT], SPLIT, np.arange(len(splits)), filled(SPLIT, SPLIT, [], like, quantiles, np.nan))
-    asset = combine(parts[ASSET], ASSET_ID, asset_ids, filled(ASSET, ASSET_ID, [], like, quantiles, np.nan))
-    totals = combine(
-        parts[ASSET_TYPE], ASSET_TYPE, asset_types, filled(ASSET_TYPE, ASSET_TYPE, [], like, quantiles, np.nan)
+    result, run_metadata = sample_damages(
+        intensity,
+        quantity,
+        asset_type_of_split,
+        models,
+        quantiles=quantiles,
+        n_samples=n_samples,
+        seed=seed,
+        missing=missing,
+        key_namespace=layer_name,
+        threads=threads,
     )
     datasets = {
         SPLIT: finish(
-            split.drop_vars(SPLIT),
+            result[SPLIT],
             SPLIT,
             scenario_dims,
             {
@@ -182,7 +170,7 @@ def main(
             },
         ),
         ASSET: finish(
-            asset.drop_vars(ASSET_ID).rename_dims({ASSET_ID: ASSET}),
+            result[ASSET],
             ASSET,
             scenario_dims,
             {
@@ -192,7 +180,7 @@ def main(
             },
         ),
         ASSET_TYPE: finish(
-            totals,
+            result[ASSET_TYPE],
             ASSET_TYPE,
             scenario_dims,
             {

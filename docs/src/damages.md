@@ -33,11 +33,12 @@ For each asset layer and each hazard:
 ### Uncertainty
 
 Damages are sampled from specified distributions (see
-`snail.damages.DamageModel` and `snail.damages.sample_direct_damages` for
-details) and summarised by quantiles. Each asset type is sampled once: damage
-to each split is sampled, then summed, sample by sample, to assets and to the
-total over all assets of the type, and integrated over return periods to EAD,
-before taking quantiles. In each sample:
+`snail.damages.DamageModel` and `snail.damages.summarise_direct_damages` for
+details) and summarised by quantiles. Each layer is sampled once, with a model
+for each asset type: damage to each split is sampled, then summed, sample by
+sample, to assets and to the total over all assets of each type, and
+integrated over return periods to EAD, before taking quantiles. In each
+sample:
 
 - one damage curve is chosen for each asset type, with probability in
   proportion to its weight in the workbook
@@ -289,12 +290,16 @@ snakemake -c2 example/results/damage/summary.csv --configfile example/config.yam
   sub-grid information.
 - Samples are drawn in chunks of splits (with dask), so sampling memory is
   bounded, but intensity and quantile outputs for a layer are held in memory.
-  Splits with zero intensity in all return periods are not sampled when
-  curves have zero damage at zero intensity. Hazards that affect every split
-  (e.g. wind) are far slower than floods. Timings have not yet been measured
-  again since moving to `snail.damages.sample_direct_damages`.
-- Layer totals across asset types are not yet reported. Asset types share
-  systemic draws, so their samples could be summed, sample by sample.
-- Missing intensity is filled with zero, and scenarios without hazard data made
-  NaN, in mu-star rather than snail.
+  Splits with zero intensity in all scenarios and return periods are not
+  sampled when curves have zero damage at zero intensity, nor are splits of
+  asset types that are not vulnerable. Hazards that affect every split (e.g.
+  wind) are far slower than floods. Timings have not yet been measured again
+  since moving to `snail.damages.summarise_direct_damages`.
+- Layer totals across asset types are not reported, as asset types may have
+  costs in different currencies. Asset types share systemic draws, so their
+  samples could be summed, sample by sample.
+- Missing intensity is filled with zero before sampling, and scenarios without
+  hazard data made NaN afterwards (rather than passing NaN to snail), so that
+  dry splits are still skipped and asset types that are not vulnerable are NaN
+  in those scenarios too.
 - Impairment curves (loss of function) are not yet used.

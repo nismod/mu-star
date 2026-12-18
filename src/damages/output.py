@@ -8,8 +8,7 @@ The damage Zarr store for a layer and hazard has three groups:
   ``ead``
 
 Each variable has a ``quantile`` dimension, the hazard's scenario dimensions
-(e.g. ``rcp``, ``epoch``) and, except for ``ead``, ``return_period``. Results
-for each asset type are combined with :func:`combine`. Split
+(e.g. ``rcp``, ``epoch``) and, except for ``ead``, ``return_period``. Split
 geometries are not repeated here: the ``split`` dimension is aligned with the
 rows of the split GeoParquet file, and labelled by ``asset_id`` and
 ``split_id`` coordinates.
@@ -27,49 +26,11 @@ from damages.calculate import QUANTILE, RETURN_PERIOD
 SPLIT = "split"
 ASSET = "asset"
 ASSET_TYPE = "asset_type"
-VARIABLES = {
-    SPLIT: ("damage_fraction", "damage_cost", "ead"),
-    ASSET: ("damage_cost", "ead"),
-    ASSET_TYPE: ("damage_cost", "ead"),
-}
 ATTRS = {
     "damage_fraction": {"long_name": "Damage fraction", "units": "1"},
     "damage_cost": {"long_name": "Direct damage (rehabilitation) cost"},
     "ead": {"long_name": "Expected annual damage (rehabilitation) cost, per year"},
 }
-
-
-def filled(group: str, dim: str, labels, like: xr.DataArray, quantiles: Sequence[float], value: float) -> xr.Dataset:
-    """A group's variables, all equal to ``value``, for entities ``labels`` along ``dim``.
-
-    ``like`` has the scenario and ``return_period`` dimensions of the
-    damages, for example the intensity of one split.
-    """
-    like = like.drop_vars([c for c in like.coords if c not in like.dims])
-    cost = (
-        xr.full_like(like, value, dtype=float)
-        .expand_dims({dim: np.asarray(labels), QUANTILE: np.asarray(quantiles, dtype=float)})
-        .transpose(dim, ..., RETURN_PERIOD, QUANTILE)
-    )
-    variables = {"damage_fraction": cost, "damage_cost": cost, "ead": cost.isel({RETURN_PERIOD: 0}, drop=True)}
-    return xr.Dataset({name: variables[name] for name in VARIABLES[group]})
-
-
-def bare(ds: xr.Dataset, dim: str) -> xr.Dataset:
-    """Drop coordinates along ``dim``, other than its index, to combine datasets along it."""
-    return ds.drop_vars([name for name, c in ds.coords.items() if dim in c.dims and name != dim])
-
-
-def combine(parts: list[xr.Dataset], dim: str, labels, template: xr.Dataset) -> xr.Dataset:
-    """Combine datasets of some entities along ``dim`` into one for all ``labels``, in order.
-
-    Entities with no part are NaN, as are all of them if there are no parts.
-    ``template`` gives the variables and dimensions, for when there are none.
-    """
-    if not parts:
-        return template.reindex({dim: labels})
-    combined = xr.concat([bare(p, dim) for p in parts], dim, data_vars="all", coords="minimal", join="exact")
-    return combined.reindex({dim: labels})
 
 
 def finish(ds: xr.Dataset, dim: str, scenario_dims: Sequence[str], coords: dict) -> xr.Dataset:

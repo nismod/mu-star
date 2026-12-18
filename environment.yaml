@@ -31,7 +31,8 @@ dependencies:
   - pdoc
   - pip:
       - -e .[dev]
-      # TODO: pin a snail release before merging; meanwhile a snail checkout next to this one
+      # TODO: pin a snail release before merging; meanwhile a snail checkout next to this one,
+      # on feat/mc-damage-interface at 87d989b or later
       - -e ../snail
       - osmium
       - matplotlib_map_utils

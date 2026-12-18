@@ -37,18 +37,25 @@ from collections.abc import Iterator
 
 import click
 import geopandas as gpd
-import numpy as np
 import pandas as pd
 import pyarrow as pa
 import shapely
 import xarray as xr
-import zarr
 from snail import GridDefinition, overlay
 from snail.io import write_split_dataset
-from snail.measurement import AREA_M2, GEOM_KIND, LENGTH_M, SHARE, asset_totals, measure_splits
+from snail.measurement import (
+    AREA_M2,
+    GEOM_KIND,
+    LENGTH_M,
+    SHARE,
+    asset_measures,
+    asset_totals,
+    measure_splits,
+    total_mismatches,
+    whole_features,
+)
 
 from damages.geozarr import check_coords_match_grid
-from damages.quantity import asset_measures, total_mismatches
 
 ASSET_ID = "asset_id"
 REQUIRED_COLUMNS = (ASSET_ID, "asset_type")
@@ -62,27 +69,6 @@ MEASURE_FIELDS = [
     pa.field(AREA_M2, pa.float64()),
     pa.field(SHARE, pa.float64()),
 ]
-
-
-def whole_features(batches: Iterator[pa.RecordBatch], column: str) -> Iterator[pa.RecordBatch]:
-    """Re-batch a stream of splits so that no feature's splits run from one batch into the next.
-
-    snail emits each feature's splits contiguously, but a batch can end part
-    way through a feature. Hold back the last feature of each batch and
-    prepend it to the next.
-    """
-    held = None
-    for batch in batches:
-        table = pa.Table.from_batches([batch] if held is None else [held, batch])
-        if table.num_rows == 0:
-            continue
-        ids = table.column(column).to_numpy(zero_copy_only=False)
-        start = int(np.flatnonzero(ids == ids[-1])[0])
-        if start:
-            yield from table.slice(0, start).combine_chunks().to_batches()
-        held = table.slice(start).combine_chunks().to_batches()[0]
-    if held is not None:
-        yield held
 
 
 class Measured:
@@ -152,24 +138,13 @@ def main(layer_path, hazard_path, variable, split_path, intensity_path, threads)
         dict(hazard[variable].sizes),
     )
 
-    # A Dataset, so that snail reads the grid from the group's GeoZarr attributes
+    # A Dataset, so that snail reads the grid from the group's GeoZarr attributes. snail keeps the
+    # variable's attributes, such as units, in the intensity store.
     rasters = hazard[[variable]].rename({variable: INTENSITY})
-    # TODO: drop once snail can record numpy StringDType labels, as zarr reads string coordinates
-    strings = [name for name in rasters.dims if rasters[name].dtype.kind == "T"]
-    rasters = rasters.assign_coords({name: np.asarray(rasters[name].values.tolist()) for name in strings})
+    rasters[INTENSITY].attrs.update({"hazard_path": str(hazard_path), "hazard_variable": variable})
     pieces = overlay(features.to_arrow(), rasters, threads=threads)
     measured = Measured(pieces, features.crs, asset_totals(features, ASSET_ID))
     write_split_dataset(measured.stream(), split_path, intensity_path, id_column=ASSET_ID, coords=["asset_type"])
-
-    store = zarr.open_group(intensity_path, mode="r+")
-    store[INTENSITY].attrs.update(
-        {**hazard[variable].attrs, "hazard_path": str(hazard_path), "hazard_variable": variable}
-    )
-    store.attrs.update(
-        {k: v for k, v in hazard.attrs.items() if not k.startswith(("spatial:", "proj:", "zarr_conventions"))}
-    )
-    # snail consolidates the store's metadata: update the record with these attributes
-    zarr.consolidate_metadata(intensity_path)
 
     mismatches = measured.mismatches(CONSERVATION_RTOL)
     if len(mismatches):

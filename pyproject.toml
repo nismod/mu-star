@@ -32,7 +32,8 @@ dependencies = [
     "ibis-framework[duckdb,geospatial]==12.0.0",
     "matplotlib",
     "networkx",
-    # TODO: pin a snail release before merging; pixi installs ../snail (editable) meanwhile
+    # TODO: pin a snail release before merging; pixi installs ../snail (editable) meanwhile,
+    # which needs feat/mc-damage-interface at 87d989b or later
     "nismod-snail",
     "numpy",
     "openpyxl",

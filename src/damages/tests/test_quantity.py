@@ -1,18 +1,22 @@
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from snail.measurement import (
+    asset_measures,
     asset_totals,
     conservation_mismatches,
     geodesic_measures,
     measure_geometries,
     measure_splits,
+    total_mismatches,
+    whole_features,
 )
 
-from damages.quantity import asset_measures, parse_cost_unit, split_quantity, total_mismatches
+from damages.quantity import parse_cost_unit, split_quantity
 
 
 @pytest.mark.parametrize(
@@ -202,3 +206,13 @@ def test_measures_need_crs():
         measure_geometries(geometry)
     with pytest.raises(ValueError, match="CRS"):
         geodesic_measures(geometry)
+
+
+def test_whole_features_keeps_each_feature_in_one_batch():
+    ids = [["a", "a", "b"], ["b", "b"], ["b", "c"], [], ["c", "d"]]
+    batches = [pa.record_batch({"asset_id": pa.array(b, pa.string())}) for b in ids]
+    out = [b.column("asset_id").to_pylist() for b in whole_features(iter(batches), "asset_id")]
+    assert [x for b in out for x in b] == [x for b in ids for x in b]
+    for batch in out:
+        for other in out:
+            assert batch is other or not set(batch) & set(other)
