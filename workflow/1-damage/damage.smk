@@ -8,8 +8,8 @@ types, vulnerability, damage curves and costs come from the damage
 configuration workbook (config["damage"]["config"]).
 
 For each layer and hazard:
-    split_layer      -> results/damage/{layer}/rp/{peril}/{subperil}/{source}/split.gpq
-    hazard_intensity -> results/damage/{layer}/rp/{peril}/{subperil}/{source}/intensity.zarr
+    damage_exposure  -> results/damage/{layer}/rp/{peril}/{subperil}/{source}/split.gpq
+                        results/damage/{layer}/rp/{peril}/{subperil}/{source}/intensity.zarr
     damage           -> results/damage/{layer}/rp/{peril}/{subperil}/{source}/damage.zarr
 Then, across all layers and hazards:
     damage_summary   -> results/damage/summary.csv
@@ -25,6 +25,11 @@ Run the example with:
 """
 
 from damages.metadata import read_metadata_table
+
+
+if not isinstance(config["damage"].get("seed"), int) or isinstance(config["damage"].get("seed"), bool):
+    raise ValueError(f"config damage.seed must be an integer, got {config['damage'].get('seed')!r}")
+DAMAGE_THREADS = config["damage"].get("threads", 4)
 
 
 # Fail at parse time, listing every problem, if the metadata tables are invalid
@@ -103,10 +108,12 @@ rule damage_report:
         """
 
 
-rule split_layer:
+rule damage_exposure:
     """
     Split vector assets on the hazard grid, defined by GeoZarr attributes of
-    the hazard data cube.
+    the hazard data cube, and look up hazard intensity for each split, for all
+    non-spatial hazard dimensions (e.g. return period, epoch, climate
+    scenario).
 
     Test with:
     snakemake -c1 example/results/damage/layer-road/rp/peril-flood/subperil-coastal/source-aqueduct/split.gpq --configfile example/config.yaml
@@ -114,44 +121,26 @@ rule split_layer:
     input:
         layer = layer_path,
         hazard = hazard_path,
-        script = "workflow/1-damage/damage_split.py",
+        script = "workflow/1-damage/damage_exposure.py",
     output:
-        # columns: asset attributes, split_id, index_i, index_j, length_m, area_m2, share, geometry
+        # columns: asset attributes, split_id, cell_i_0, cell_j_0, geom_kind, length_m, area_m2, share, geometry
         split = "{data}/results/damage/{layer}/rp/{peril}/{subperil}/{source}/split.gpq",
+        # dimensions: (split, ...hazard_dims), aligned with rows of split.gpq
+        intensity = directory("{data}/results/damage/{layer}/rp/{peril}/{subperil}/{source}/intensity.zarr"),
+    params:
+        variable = lambda wildcards: hazard_metadata(wildcards).variable,
+    threads: DAMAGE_THREADS
     shell:
         """
         python {input.script:q} \
             --layer {input.layer:q} \
             --hazard {input.hazard:q} \
-            --output {output.split:q}
-        """
-
-
-rule hazard_intensity:
-    """
-    Look up hazard intensity for each split, for all non-spatial hazard
-    dimensions (e.g. return period, epoch, climate scenario).
-
-    Test with:
-    snakemake -c1 example/results/damage/layer-road/rp/peril-flood/subperil-coastal/source-aqueduct/intensity.zarr --configfile example/config.yaml
-    """
-    input:
-        split = rules.split_layer.output.split,
-        hazard = hazard_path,
-        script = "workflow/1-damage/damage_intensity.py",
-    output:
-        # dimensions: (split, ...hazard_dims), aligned with rows of split.gpq
-        intensity = directory("{data}/results/damage/{layer}/rp/{peril}/{subperil}/{source}/intensity.zarr"),
-    params:
-        variable = lambda wildcards: hazard_metadata(wildcards).variable,
-    shell:
-        """
-        python {input.script:q} \
-            --splits {input.split:q} \
-            --hazard {input.hazard:q} \
             --variable {params.variable:q} \
-            --output {output.intensity:q}
+            --threads {threads} \
+            --split-output {output.split:q} \
+            --intensity-output {output.intensity:q}
         """
+
 
 rule damage:
     """
@@ -164,8 +153,9 @@ rule damage:
     """
     input:
         damage_config = config["damage"]["config"],
-        split = rules.split_layer.output.split,
-        intensity = rules.hazard_intensity.output.intensity,
+        split = rules.damage_exposure.output.split,
+        intensity = rules.damage_exposure.output.intensity,
+        hazard = hazard_path,
         script = "workflow/1-damage/damage_calculate.py",
     output:
         # groups: split, asset, asset_type
@@ -179,11 +169,13 @@ rule damage:
         hazard_cv = config["damage"]["hazard_cv"],
         eta_sd = config["damage"]["eta_sd"],
         strict = "--strict" if config["damage"].get("strict", False) else "--no-strict",
+    threads: DAMAGE_THREADS
     shell:
         """
         python {input.script:q} \
             --splits {input.split:q} \
             --intensity {input.intensity:q} \
+            --hazard-data {input.hazard:q} \
             --damage-config {input.damage_config:q} \
             --hazard {params.hazard:q} \
             --n-samples {params.n_samples} \
@@ -192,6 +184,7 @@ rule damage:
             --hazard-cv {params.hazard_cv} \
             --eta-sd {params.eta_sd} \
             {params.strict} \
+            --threads {threads} \
             --output {output.damage:q}
         """
 

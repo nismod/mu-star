@@ -91,26 +91,31 @@ class Dataset:
         return [
             "--splits", out / "split.gpq",
             "--intensity", out / "intensity.zarr",
+            "--hazard-data", self.inputs["hazard_store"],
             "--damage-config", self.inputs["workbook"],
             "--hazard", syn.HAZARD_KEY,
             "--n-samples", N_SAMPLES,
+            "--seed", 1,
             "--output", output,
             *extra,
         ]  # fmt: skip
 
 
 def _pipeline(data: Path, workbook: Path, layer: str) -> str:
-    """Run split, intensity and calculate for a layer. Returns the log of the split step."""
+    """Run exposure and calculate for a layer. Returns the log of the exposure step."""
     out = output_dir(data, layer)
     out.mkdir(parents=True, exist_ok=True)
     hazard = data / "processed" / "hazard.zarr"
     asset_layer = data / "processed" / "asset" / f"layer-{layer}.gpq"
     split, intensity, damage = out / "split.gpq", out / "intensity.zarr", out / "damage.zarr"
     steps = {
-        "damage_split.py": ["--layer", asset_layer, "--hazard", hazard, "--output", split],
-        "damage_intensity.py": ["--splits", split, "--hazard", hazard, "--variable", "depth", "--output", intensity],
+        "damage_exposure.py": [
+            *["--layer", asset_layer, "--hazard", hazard, "--variable", "depth"],
+            *["--split-output", split, "--intensity-output", intensity],
+        ],
         "damage_calculate.py": [
-            *["--splits", split, "--intensity", intensity, "--damage-config", workbook, "--hazard", syn.HAZARD_KEY],
+            *["--splits", split, "--intensity", intensity, "--hazard-data", hazard],
+            *["--damage-config", workbook, "--hazard", syn.HAZARD_KEY],
             *["--n-samples", N_SAMPLES, "--seed", 1, "--output", damage],
         ],
     }
@@ -119,12 +124,12 @@ def _pipeline(data: Path, workbook: Path, layer: str) -> str:
         result = run_script(script, *args)
         assert result.returncode == 0, f"{script} on {layer}: {result.stderr}"
         logs[script] = result.stderr
-    return logs["damage_split.py"]
+    return logs["damage_exposure.py"]
 
 
 @pytest.fixture(scope="module")
 def dataset(tmp_path_factory) -> Dataset:
-    """Build the synthetic data, then run split, intensity and calculate for each layer, and summary."""
+    """Build the synthetic data, then run exposure and calculate for each layer, and summary."""
     data = tmp_path_factory.mktemp("synthetic") / "data"
     inputs = write_inputs(data)
     with ThreadPoolExecutor(len(LAYER_NAMES)) as pool:
@@ -173,11 +178,11 @@ def expected_split_row(layer: Layer, k: int) -> pd.Series:
     row = layer.split.iloc[k]
     match = layer.expected.splits[
         (layer.expected.splits.asset_id == row.asset_id)
-        & (layer.expected.splits.i == row.index_i)
-        & (layer.expected.splits.j == row.index_j)
+        & (layer.expected.splits.i == row.cell_i_0)
+        & (layer.expected.splits.j == row.cell_j_0)
     ]
     assert len(match) == 1, (
-        f"expected exactly one hand-calculated piece for {row.asset_id} in cell {row.index_i, row.index_j}"
+        f"expected exactly one hand-calculated piece for {row.asset_id} in cell {row.cell_i_0, row.cell_j_0}"
     )
     return match.iloc[0]
 
@@ -230,9 +235,8 @@ def test_splits_conserve_length_area_and_share(layer):
     split = layer.split
     for asset in layer.assets.itertuples():
         rows = split[split.asset_id == asset.asset_id]
-        # shares are of the unsplit asset: less than one for a polygon partly outside the grid
-        in_grid_share = sum(m for _, _, m in syn.pieces(asset.geometry)) / syn.whole(asset.geometry)
-        assert rows.share.sum() == pytest.approx(in_grid_share)
+        # splits cover the whole asset, including any part outside the grid
+        assert rows.share.sum() == pytest.approx(1.0)
         # lengths and areas, from the column and from the split geometries
         if asset.geometry.geom_type == "LineString":
             assert rows.length_m.sum() == pytest.approx(asset.geometry.length)
@@ -240,9 +244,8 @@ def test_splits_conserve_length_area_and_share(layer):
             assert (rows.geom_kind == "line").all()
             assert (rows.area_m2 == 0).all()
         elif asset.geometry.geom_type == "Polygon":
-            in_grid = asset.geometry.intersection(syn.GRID_BOX).area
-            assert rows.area_m2.sum() == pytest.approx(in_grid)
-            assert rows.geometry.area.sum() == pytest.approx(in_grid)
+            assert rows.area_m2.sum() == pytest.approx(asset.geometry.area)
+            assert rows.geometry.area.sum() == pytest.approx(asset.geometry.area)
             assert (rows.geom_kind == "polygon").all()
             assert (rows.length_m == 0).all()
         else:
@@ -251,31 +254,28 @@ def test_splits_conserve_length_area_and_share(layer):
 
 
 def test_splits_match_hand_calculated_pieces(layer):
-    assert not layer.split.duplicated(["asset_id", "index_i", "index_j"]).any()
+    assert not layer.split.duplicated(["asset_id", "cell_i_0", "cell_j_0"]).any()
     for asset_id, geometry in layer.assets.set_index("asset_id").geometry.items():
         pieces = {(i, j): m for i, j, m in syn.pieces(geometry)}
         rows = layer.split[layer.split.asset_id == asset_id]
-        assert {(r.index_i, r.index_j) for r in rows.itertuples()} == set(pieces)
+        assert {(r.cell_i_0, r.cell_j_0) for r in rows.itertuples()} == set(pieces)
         for r in rows.itertuples():
             measure = {"line": r.length_m, "polygon": r.area_m2}.get(r.geom_kind, 1.0)
-            assert measure == pytest.approx(pieces[(r.index_i, r.index_j)])
-            assert r.share == pytest.approx(pieces[(r.index_i, r.index_j)] / syn.whole(geometry))
+            assert measure == pytest.approx(pieces[(r.cell_i_0, r.cell_j_0)])
+            assert r.share == pytest.approx(pieces[(r.cell_i_0, r.cell_j_0)] / syn.whole(geometry))
 
 
-def test_conservation_warning_only_for_clipped_polygon(dataset):
-    # B3 is 60 m x 50 m in the grid and 40 m x 50 m outside it, and snail drops the part outside the grid
+def test_polygon_parts_outside_grid_are_kept(dataset):
+    # B3 is 60 m x 50 m in the grid and 40 m x 50 m outside it: snail keeps the part outside, in cell -1
     polygon = dataset.layers["polygon"].split
-    assert polygon[polygon.asset_id == "B3"].area_m2.sum() == pytest.approx(3000)
-    assert (
-        "2 assets have split lengths or areas differing from the unsplit asset by more than 0.1%"
-        in (dataset.split_logs["polygon"])
-    )
-    assert "B3 (40.0% off)" in dataset.split_logs["polygon"]
-    assert "R3 (60.0% off)" in dataset.split_logs["polygon"]
-    # R3's shares are of the whole reservoir, so only the 40% inside the grid can be damaged
-    assert polygon[polygon.asset_id == "R3"].share.sum() == pytest.approx(0.4)
-    # lines keep their part outside the grid, so there is nothing to report for them
-    for name in ("line", "point", "mixed"):
+    b3 = polygon[polygon.asset_id == "B3"]
+    assert b3.area_m2.sum() == pytest.approx(5000)
+    assert b3[b3.cell_i_0 < 0].area_m2.sum() == pytest.approx(2000)
+    # R3's shares are of the whole reservoir, 40% of it inside the grid, where it can be damaged
+    r3 = polygon[polygon.asset_id == "R3"]
+    assert r3[r3.cell_i_0 >= 0].share.sum() == pytest.approx(0.4)
+    # so split lengths and areas add up for every asset, and there is nothing to report
+    for name in LAYER_NAMES:
         assert "differing from the unsplit asset" not in dataset.split_logs[name]
 
 
@@ -305,11 +305,11 @@ def test_intensity_is_depth_of_cell(layer):
     assert layer.intensity.dims == ("split", "epoch", "return_period")
     assert layer.intensity.attrs["units"] == "m"
     for k, row in enumerate(layer.split.itertuples()):
-        if row.index_i < 0:
-            assert row.index_j < 0
+        if row.cell_i_0 < 0:
+            assert row.cell_j_0 < 0
             assert np.isnan(layer.intensity[k]).all()
         else:
-            np.testing.assert_allclose(layer.intensity[k], depth[:, :, row.index_j, row.index_i], rtol=1e-6)
+            np.testing.assert_allclose(layer.intensity[k], depth[:, :, row.cell_j_0, row.cell_i_0], rtol=1e-6)
 
 
 # Damage
@@ -378,7 +378,7 @@ def test_nan_and_outside_grid_splits_have_zero_damage(dataset):
     zero(points, "S3")  # in the NaN cell
     zero(points, "S4")  # outside the grid
     zero(lines, "L3")  # in the NaN cell
-    zero(lines, "L4", lambda row: row.index_i < 0)  # the part outside the grid
+    zero(lines, "L4", lambda row: row.cell_i_0 < 0)  # the part outside the grid
     # so the damage to S3, S4 and L3 is zero, and L4 is damaged only by its part in the 0.5 m cell
     assets = lines.asset_damage.sel(epoch=2020, return_period=10, quantile=0.5).damage_cost
     assert float(assets.sel(asset=list(lines.asset_damage.asset_id.values).index("L3"))) == 0

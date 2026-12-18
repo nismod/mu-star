@@ -35,9 +35,10 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import xarray as xr
+from snail import GridDefinition
 
 from damages.config import ConfigError, DamageConfig, read_damage_config, validate_damage_config
-from damages.geozarr import check_coords_match_grid, grid_from_geozarr_attrs
+from damages.geozarr import check_coords_match_grid
 from damages.metadata import TABLES, load_metadata_table
 from damages.plan import CALCULATED, NOT_CONFIGURED, NOT_VULNERABLE, plan_asset_type
 from damages.units import UnitError, units_match
@@ -175,7 +176,7 @@ def check_hazard(row, data_root: Path, config: DamageConfig | None) -> HazardChe
             check.status = INVALID
             check.problems.append("return periods must be unique and at least one year")
     try:
-        grid = grid_from_geozarr_attrs(ds.attrs)
+        grid = GridDefinition.from_geozarr_attrs(ds.attrs)
         y_dim, x_dim = ds.attrs.get("spatial:dimensions", ["y", "x"])
         check_coords_match_grid(ds[x_dim].values, ds[y_dim].values, grid)
         if {y_dim, x_dim} - set(da.dims):

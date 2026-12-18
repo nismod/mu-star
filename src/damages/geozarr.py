@@ -17,12 +17,12 @@ that the grid can be read without decoding coordinates:
 .. _proj: https://github.com/zarr-conventions/proj
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 from pyproj import CRS
-from snail.intersection import GridDefinition
+from snail import GridDefinition
 
 SPATIAL_CONVENTION = {
     "uuid": "689b58e2-cf7b-45e0-9fff-9cfc0883d6b4",
@@ -82,33 +82,6 @@ def geozarr_attrs(
     if authority is not None:
         attrs["proj:code"] = ":".join(authority)
     return attrs
-
-
-def grid_from_geozarr_attrs(attrs: Mapping[str, Any]) -> GridDefinition:
-    """Construct a snail ``GridDefinition`` from GeoZarr group attributes."""
-    transform_type = attrs.get("spatial:transform_type", "affine")
-    if transform_type != "affine":
-        raise ValueError(f"Unsupported spatial:transform_type {transform_type!r}")
-    registration = attrs.get("spatial:registration", "pixel")
-    if registration != "pixel":
-        raise ValueError(f"Unsupported spatial:registration {registration!r}, expected 'pixel'")
-    try:
-        transform = tuple(float(v) for v in attrs["spatial:transform"])
-        height, width = (int(v) for v in attrs["spatial:shape"])
-    except KeyError as err:
-        raise KeyError(f"GeoZarr attribute {err} is required to define the hazard grid") from err
-    if len(transform) != 6:
-        raise ValueError("spatial:transform must have six elements")
-
-    crs = None
-    for key in ("proj:wkt2", "proj:code", "proj:projjson"):
-        if key in attrs:
-            crs = CRS.from_user_input(attrs[key])
-            break
-    if crs is None:
-        raise KeyError("One of proj:wkt2, proj:code or proj:projjson is required")
-
-    return GridDefinition(crs=crs, width=width, height=height, transform=transform)
 
 
 def check_coords_match_grid(x: np.ndarray, y: np.ndarray, grid: GridDefinition, rtol: float = 1e-6) -> None:

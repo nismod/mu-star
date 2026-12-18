@@ -218,8 +218,7 @@ GRID_BOX = box(X0, Y0 - CELL * N, X0 + CELL * N, Y0)
 def pieces(geometry) -> list[tuple[int, int, float]]:
     """Parts of a geometry in each cell: (i, j, length or area).
 
-    Points have measure 1. The part of a line outside the grid is kept, as (-1, -1). The part of a polygon
-    outside the grid is not: snail clips polygons to the grid, so it has no split.
+    Points have measure 1. The part of a line or polygon outside the grid is kept, as (-1, -1).
     """
     if isinstance(geometry, Point):
         return [(*cell_of(geometry), 1.0)]
@@ -231,7 +230,7 @@ def pieces(geometry) -> list[tuple[int, int, float]]:
             if measure(part) > 1e-9:
                 result.append((i, j, measure(part)))
     outside = geometry.difference(GRID_BOX)
-    if isinstance(geometry, LineString) and measure(outside) > 1e-9:
+    if measure(outside) > 1e-9:
         result.append((-1, -1, measure(outside)))
     return result
 

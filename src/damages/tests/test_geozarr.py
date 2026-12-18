@@ -2,8 +2,9 @@ import numpy as np
 import pytest
 import rioxarray  # noqa: F401
 import xarray as xr
+from snail import GridDefinition
 
-from damages.geozarr import check_coords_match_grid, geozarr_attrs, grid_from_geozarr_attrs, with_geozarr_attrs
+from damages.geozarr import check_coords_match_grid, geozarr_attrs, with_geozarr_attrs
 
 
 def test_attrs_round_trip_to_grid():
@@ -11,20 +12,10 @@ def test_attrs_round_trip_to_grid():
     assert attrs["spatial:bbox"] == [10.0, 18.0, 13.0, 20.0]
     assert attrs["proj:code"] == "EPSG:4326"
     assert {c["name"] for c in attrs["zarr_conventions"]} == {"spatial", "proj"}
-    grid = grid_from_geozarr_attrs(attrs)
+    grid = GridDefinition.from_geozarr_attrs(attrs)
     assert (grid.width, grid.height) == (6, 4)
     assert grid.transform == (0.5, 0.0, 10.0, 0.0, -0.5, 20.0)
     assert grid.crs.to_epsg() == 4326
-
-
-def test_grid_requires_crs_and_transform():
-    attrs = geozarr_attrs((1, 0, 0, 0, -1, 0), (1, 1), "EPSG:4326")
-    with pytest.raises(KeyError):
-        grid_from_geozarr_attrs({k: v for k, v in attrs.items() if not k.startswith("proj:")})
-    with pytest.raises(KeyError):
-        grid_from_geozarr_attrs({k: v for k, v in attrs.items() if k != "spatial:transform"})
-    with pytest.raises(ValueError):
-        grid_from_geozarr_attrs({**attrs, "spatial:registration": "node"})
 
 
 def _dataset():
@@ -46,7 +37,7 @@ def test_spatial_ref_is_not_a_data_variable_after_zarr_round_trip(tmp_path):
 
 def test_with_geozarr_attrs_matches_coords():
     ds = with_geozarr_attrs(_dataset())
-    grid = grid_from_geozarr_attrs(ds.attrs)
+    grid = GridDefinition.from_geozarr_attrs(ds.attrs)
     assert grid.transform == pytest.approx((0.5, 0.0, 10.0, 0.0, -0.5, 20.0))
     check_coords_match_grid(ds.x.values, ds.y.values, grid)
     with pytest.raises(ValueError, match="x coordinates"):

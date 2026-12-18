@@ -10,9 +10,10 @@ import rasterio
 import xarray as xr
 from affine import Affine
 from click.testing import CliRunner
+from snail import GridDefinition
 
 from damages import jba as jba_inventory
-from damages.geozarr import check_coords_match_grid, grid_from_geozarr_attrs
+from damages.geozarr import check_coords_match_grid
 from damages.tests.conftest import REPO
 
 SCRIPT = REPO / "workflow" / "0-preprocess" / "flood_prepare_jba.py"
@@ -101,7 +102,7 @@ def test_prepare_native_pixels_and_geozarr(tmp_path, subperil):
         np.testing.assert_array_equal(ds.return_period, jba.RETURN_PERIODS)
         assert ds.sizes["x"] == 6 and ds.sizes["y"] == 5
         assert ds.inundation_depth.encoding["chunks"] == (1, 1, 5, 6)
-        grid = grid_from_geozarr_attrs(ds.attrs)
+        grid = GridDefinition.from_geozarr_attrs(ds.attrs)
         check_coords_match_grid(ds.x.values, ds.y.values, grid)
         assert ds.attrs["source"] == "JBA"
         assert len(ds.attrs["source_files"]) == 30

@@ -251,13 +251,31 @@ def conservation_mismatches(
         ``rel_diff > rtol`` and positive expected total, worst first. Assets
         with no splits at all have actual total 0.
     """
+    return total_mismatches(expected, asset_measures(splits, asset_id), asset_id, rtol)
+
+
+def asset_measures(splits: pd.DataFrame, asset_id: str = "asset_id") -> pd.Series:
+    """Total length (lines) or area (polygons) of each asset's splits, indexed by asset id.
+
+    ``splits`` are measured as by :func:`measure_splits`.
+    """
     if GEOM_KIND in splits.columns:
         kind = splits[GEOM_KIND]
         measure = np.where(kind == "line", splits[LENGTH_M], np.where(kind == "polygon", splits[AREA_M2], 0.0))
     else:
         measure = splits[LENGTH_M].to_numpy() + splits[AREA_M2].to_numpy()
-    actual = pd.Series(measure, index=splits[asset_id].to_numpy()).groupby(level=0).sum()
-    actual = actual.reindex(expected.index, fill_value=0.0).astype(float)
+    return pd.Series(measure, index=splits[asset_id].to_numpy()).groupby(level=0).sum()
+
+
+def total_mismatches(
+    expected: pd.Series, actual: pd.Series, asset_id: str = "asset_id", rtol: float = 1e-3
+) -> pd.DataFrame:
+    """Assets whose total split measure ``actual`` differs from ``expected``.
+
+    As :func:`conservation_mismatches`, from per-asset totals: for example
+    totals of batches of splits, added up.
+    """
+    actual = actual.groupby(level=0).sum().reindex(expected.index, fill_value=0.0).astype(float)
     expected = expected.astype(float)
     positive = expected > 0
     rel_diff = (actual - expected).abs() / expected.where(positive)
