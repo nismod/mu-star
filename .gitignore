@@ -8,6 +8,7 @@ tmp.*
 
 # Local working notes (not part of the published mdBook docs)
 /DEVELOPMENT_NOTES.md
+notes
 
 # Local reference symlink to the sibling repo (not committed)
 /pypsa-earth-mauritius-kestrel

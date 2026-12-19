@@ -49,6 +49,7 @@ dependencies = [
     "shapely",
     "sqlglot==27.20.0",
     "xarray",
+    "xlrd",
     "zarr>=3",
 ]
 

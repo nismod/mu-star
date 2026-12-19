@@ -14,9 +14,6 @@ jobs:
         with:
           ssh-private-key: ${{ secrets.READ_ECON_MODEL_PACKAGE }}
 
-      - name: Install global-econ-model
-        run: pip install "git+ssh://git@github.com/nismod/global-econ-model.git"
-
       - name: Install Python environment
         uses: mamba-org/setup-micromamba@v1
         with:
